@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: incremental-merge-into-existing
+expected_outcome: |
+  The new video merges into the existing knowledge base (which already holds W1uG25of2t0 and vKT59uoByXc): overlapping ideas extend existing entries instead of creating new ones, genuinely new ideas are filed in the right area, and disagreements with existing entries are linked.

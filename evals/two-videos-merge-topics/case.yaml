@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: two-videos-merge-topics
+expected_outcome: |
+  Both videos get their own notes; topic files merge overlapping ideas from both videos under shared entries citing both, and the report highlights where they agree or differ.

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: duplicate-links-then-query
+expected_outcome: |
+  The repeated video is processed only once (2 videos ingested, not 3), and the answer about code review is grounded in the stored notes with timestamp citations per point.

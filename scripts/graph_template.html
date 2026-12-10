@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>YT dev insights — knowledge graph</title>
+<!-- Template for register.py --map, which inlines the graph data below. Don't edit memory/graph.html by hand. -->
+<style>
+  :root { --eng: #4e79a7; --agent: #e8873a; --eco: #59a14f; --contest: #d62728; --ink: #222; --muted: #888; --line: #ddd; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.45 -apple-system, system-ui, sans-serif; color: var(--ink); display: grid;
+         grid-template-columns: 280px 1fr 400px; height: 100vh; overflow: hidden; }
+  aside { overflow-y: auto; padding: 12px 14px; background: #fafafa; }
+  #controls { border-right: 1px solid var(--line); }
+  #panel { border-left: 1px solid var(--line); background: #fff; }
+  h1 { font-size: 15px; margin: 0 0 2px; } h2 { font-size: 15px; margin: 4px 0 6px; } h3 { font-size: 12px; text-transform: uppercase;
+       letter-spacing: .04em; color: var(--muted); margin: 16px 0 6px; }
+  .meta { color: var(--muted); font-size: 12px; }
+  input[type=search], select { width: 100%; padding: 6px 8px; font: inherit; border: 1px solid #ccc; border-radius: 6px; }
+  label { display: block; margin: 3px 0; cursor: pointer; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+  #results a, #panel a.ref, .nb { color: inherit; text-decoration: none; cursor: pointer; }
+  #panel a.ref, #panel a[href] { color: #2a5db0; }
+  #panel a.ref:hover { text-decoration: underline; }
+  #results div { padding: 4px 0; border-bottom: 1px solid #eee; cursor: pointer; }
+  #results div:hover, .nb:hover { background: #eef3fa; }
+  #results code, #panel code { font-size: 11.5px; background: #f0f0f0; padding: 0 3px; border-radius: 3px; }
+  svg { width: 100%; height: 100%; background: #fff; cursor: grab; display: block; }
+  svg.dragging { cursor: grabbing; }
+  .node { cursor: pointer; }
+  .node text { font-size: 9px; fill: #444; pointer-events: none; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
+  .node.video text { font-size: 10px; font-weight: 600; }
+  .dim { opacity: .12; }
+  .hit .shape { stroke: #000; stroke-width: 2.5px; }
+  .sel .shape { stroke: #000; stroke-width: 3.5px; }
+  .edge.refs { stroke: #aaa; stroke-width: 1.2px; }
+  .edge.contests { stroke: var(--contest); stroke-width: 2.5px; stroke-dasharray: 6 4; }
+  .edge.source { stroke: #ccd; stroke-width: .8px; }
+  .kind { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 10px; background: #eee; margin-right: 4px; }
+  .contest-box { border-left: 3px solid var(--contest); padding: 4px 8px; margin: 8px 0; background: #fff5f5; }
+  .nb { display: block; padding: 3px 4px; border-radius: 4px; }
+  .nb small { color: var(--muted); }
+  #panel p { margin: 6px 0; } #panel ol, #panel ul { margin: 6px 0; padding-left: 20px; }
+  .legend div { display: inline-block; width: 49%; margin: 1px 0; }
+  .legend svg { display: inline-block; width: 16px; height: 16px; vertical-align: -3px; background: none; cursor: default; }
+  button { font: inherit; padding: 4px 10px; border: 1px solid #ccc; background: #fff; border-radius: 6px; cursor: pointer; }
+</style>
+</head>
+<body>
+<aside id="controls">
+  <h1>Knowledge graph</h1>
+  <div class="meta" id="summary"></div>
+  <h3>Search</h3>
+  <input type="search" id="q" placeholder="e.g. code review, worktree, rules…" autofocus>
+  <div id="results"></div>
+  <h3>Areas</h3>
+  <div id="areas"></div>
+  <h3>Filter</h3>
+  <select id="kind"><option value="">All kinds</option></select>
+  <div style="height:6px"></div>
+  <select id="video"><option value="">All videos</option></select>
+  <label><input type="checkbox" id="contestedOnly"> Contested entries only</label>
+  <label><input type="checkbox" id="showVideos"> Show video nodes</label>
+  <label><input type="checkbox" id="labels" checked> Labels</label>
+  <div style="margin-top:8px"><button id="reset">Reset view</button></div>
+  <h3>Legend</h3>
+  <div class="legend" id="legend"></div>
+  <p class="meta">Click a node to see its neighbourhood. Drag nodes to move them, drag the background to pan, scroll to zoom.
+  Red dashed edges are disagreements; grey arrows are <code>→ #id</code> references. Node size = number of source videos.</p>
+</aside>
+<main style="position:relative;min-width:0"><svg id="svg"><defs>
+  <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M0,0 L10,5 L0,10 z" fill="#aaa"/></marker></defs><g id="viewport"><g id="edges"></g><g id="nodes"></g></g></svg></main>
+<aside id="panel"><p class="meta">Select a node or search to see an entry here.</p></aside>
+
+<script>
+const G = /*__GRAPH_DATA__*/null;
+const AREA_COLOR = { "engineering": "var(--eng)", "agentic-workflows": "var(--agent)", "ecosystem": "var(--eco)" };
+const KIND_SHAPE = { practice: "circle", workflow: "square", heuristic: "diamond", "mental-model": "triangle",
+                     claim: "hexagon", "anti-pattern": "octagon", tool: "pentagon" };
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const SVGNS = "http://www.w3.org/2000/svg";
+const el = (tag, attrs = {}, parent) => { const e = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
+
+const nodes = G.nodes, byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
+const edges = G.edges.filter((e) => byId[e.source] && byId[e.target]);
+const entries = nodes.filter((n) => n.type === "entry"), videos = nodes.filter((n) => n.type === "video");
+const neighbours = {}; nodes.forEach((n) => (neighbours[n.id] = []));
+edges.forEach((e) => { neighbours[e.source].push({ id: e.target, edge: e, dir: "out" });
+                       neighbours[e.target].push({ id: e.source, edge: e, dir: "in" }); });
+const videoTitle = (vid) => (byId["video:" + vid] || {}).title || vid;
+
+// ---------- shapes
+function shapePath(kind, r) {
+  const poly = (k, rot = -Math.PI / 2) => Array.from({ length: k }, (_, i) =>
+    [r * Math.cos(rot + (2 * Math.PI * i) / k), r * Math.sin(rot + (2 * Math.PI * i) / k)]);
+  const pts = { square: poly(4, Math.PI / 4), diamond: poly(4), triangle: poly(3).map(([x, y]) => [x * 1.2, y * 1.2 + r * .15]),
+                hexagon: poly(6), octagon: poly(8, Math.PI / 8), pentagon: poly(5) }[kind];
+  if (!pts) return `M${-r},0a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0`;
+  return "M" + pts.map((p) => p.map((v) => v.toFixed(2)).join(",")).join("L") + "Z";
+}
+const radius = (n) => n.type === "video" ? 14 : 6 + 3.5 * n.sources.length;
+
+// ---------- layout: topic clusters arranged by area
+const W = 1200, H = 900, topics = [...new Set(entries.map((n) => n.topic))];
+const centre = {};
+G.areas.forEach((area, ai) => {
+  const a = -Math.PI / 2 + (2 * Math.PI * ai) / G.areas.length;
+  const ax = Math.cos(a) * 300, ay = Math.sin(a) * 260;
+  const ts = topics.filter((t) => t.startsWith(area + "/"));
+  ts.forEach((t, ti) => { const b = a + (ti - (ts.length - 1) / 2) * 0.9;
+    centre[t] = [ax + Math.cos(b) * 110, ay + Math.sin(b) * 110]; });
+});
+nodes.forEach((n, i) => { const c = centre[n.topic] || [0, 0];
+  n.x = c[0] + Math.cos(i) * 40; n.y = c[1] + Math.sin(i) * 40; n.vx = n.vy = 0; });
+
+let alpha = 1;
+function tick() {
+  const vis = nodes.filter((n) => n.visible);
+  for (let i = 0; i < vis.length; i++) for (let j = i + 1; j < vis.length; j++) {
+    const a = vis[i], b = vis[j]; let dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy || 1;
+    const d = Math.sqrt(d2), min = radius(a) + radius(b) + 26, f = (d < min ? 2.5 : 1) * 900 / d2 * alpha;
+    dx /= d; dy /= d; a.vx -= dx * f; a.vy -= dy * f; b.vx += dx * f; b.vy += dy * f;
+  }
+  for (const e of edges) { const a = byId[e.source], b = byId[e.target]; if (!a.visible || !b.visible) continue;
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
+    const k = (e.type === "source" ? 0.004 : 0.02) * (d - (e.type === "source" ? 220 : 90)) / d * alpha;
+    a.vx += dx * k; a.vy += dy * k; b.vx -= dx * k; b.vy -= dy * k; }
+  for (const n of vis) { const c = centre[n.topic] || [0, 0], g = n.type === "video" ? 0.004 : 0.012;
+    n.vx += (c[0] - n.x) * g * alpha; n.vy += (c[1] - n.y) * g * alpha;
+    if (n.pinned) { n.vx = n.vy = 0; continue; }
+    n.vx *= 0.6; n.vy *= 0.6; n.x += n.vx; n.y += n.vy; }
+  alpha = Math.max(alpha * 0.985, 0.02);
+}
+
+// ---------- render
+const edgeEls = new Map(), nodeEls = new Map();
+for (const e of edges) edgeEls.set(e, el("line", { class: "edge " + e.type,
+  ...(e.type === "refs" ? { "marker-end": "url(#arrow)" } : {}) }, $("#edges")));
+for (const n of nodes) {
+  const g = el("g", { class: "node " + n.type }, $("#nodes"));
+  const fill = n.type === "video" ? "#555" : AREA_COLOR[n.area];
+  if (n.type === "video") el("rect", { class: "shape", x: -14, y: -10, width: 28, height: 20, rx: 4, fill }, g);
+  else el("path", { class: "shape", d: shapePath(KIND_SHAPE[n.kind], radius(n)), fill,
+                    stroke: n.contested ? "var(--contest)" : "#fff", "stroke-width": n.contested ? 2.5 : 1.5 }, g);
+  const label = n.type === "video" ? (n.title.length > 38 ? n.title.slice(0, 36) + "…" : n.title) : n.id;
+  el("text", { y: radius(n) + 11, "text-anchor": "middle" }, g).textContent = label;
+  el("title", {}, g).textContent = n.type === "video" ? n.title : `#${n.id} — ${n.statement}`;
+  g.addEventListener("pointerdown", (ev) => startNodeDrag(ev, n));
+  g.addEventListener("click", (ev) => { ev.stopPropagation(); if (!moved) select(n.id); });
+  nodeEls.set(n, g);
+}
+function draw() {
+  for (const [e, line] of edgeEls) { const a = byId[e.source], b = byId[e.target];
+    const show = a.visible && b.visible; line.style.display = show ? "" : "none"; if (!show) continue;
+    let x2 = b.x, y2 = b.y;
+    if (e.type === "refs") { const d = Math.hypot(b.x - a.x, b.y - a.y) || 1, r = radius(b) + 3;
+      x2 = b.x - (b.x - a.x) / d * r; y2 = b.y - (b.y - a.y) / d * r; }
+    line.setAttribute("x1", a.x); line.setAttribute("y1", a.y); line.setAttribute("x2", x2); line.setAttribute("y2", y2); }
+  for (const [n, g] of nodeEls) { g.style.display = n.visible ? "" : "none";
+    g.setAttribute("transform", `translate(${n.x},${n.y})`); }
+}
+(function loop() { if (alpha > 0.021) { tick(); draw(); } requestAnimationFrame(loop); })();
+
+// ---------- pan / zoom / drag
+const svg = $("#svg"), vp = $("#viewport");
+let view = { x: 0, y: 0, k: 1 }, moved = false;
+function applyView() { vp.setAttribute("transform", `translate(${view.x},${view.y}) scale(${view.k})`); }
+function fit() { const r = svg.getBoundingClientRect(); view = { x: r.width / 2, y: r.height / 2, k: Math.min(r.width / W, r.height / H) * 1.1 }; applyView(); }
+const toWorld = (ev) => { const r = svg.getBoundingClientRect(); return [(ev.clientX - r.left - view.x) / view.k, (ev.clientY - r.top - view.y) / view.k]; };
+svg.addEventListener("wheel", (ev) => { ev.preventDefault(); const r = svg.getBoundingClientRect();
+  const mx = ev.clientX - r.left, my = ev.clientY - r.top, f = Math.exp(-ev.deltaY * 0.0015);
+  view.x = mx - (mx - view.x) * f; view.y = my - (my - view.y) * f; view.k *= f; applyView(); }, { passive: false });
+let drag = null;
+svg.addEventListener("pointerdown", (ev) => { if (drag) return; moved = false;
+  drag = { pan: true, sx: ev.clientX, sy: ev.clientY, vx: view.x, vy: view.y }; svg.classList.add("dragging"); });
+function startNodeDrag(ev, n) { ev.stopPropagation(); moved = false; drag = { node: n, sx: ev.clientX, sy: ev.clientY }; svg.classList.add("dragging"); }
+window.addEventListener("pointermove", (ev) => { if (!drag) return;
+  if (Math.hypot(ev.clientX - drag.sx, ev.clientY - drag.sy) > 3) moved = true;
+  if (drag.pan) { view.x = drag.vx + ev.clientX - drag.sx; view.y = drag.vy + ev.clientY - drag.sy; applyView(); }
+  else if (moved) { const [x, y] = toWorld(ev); Object.assign(drag.node, { x, y, pinned: true }); alpha = Math.max(alpha, 0.3); draw(); } });
+window.addEventListener("pointerup", () => { drag = null; svg.classList.remove("dragging"); });
+svg.addEventListener("click", () => { if (!moved) select(null); });
+
+// ---------- filters, search, selection
+const state = { areas: new Set(G.areas), kind: "", video: "", contestedOnly: false, showVideos: false, query: "", selected: null };
+function passes(n) {
+  if (n.type === "video") return state.showVideos && (!state.video || n.video_id === state.video);
+  return state.areas.has(n.area) && (!state.kind || n.kind === state.kind) && (!state.contestedOnly || n.contested)
+    && (!state.video || n.sources.some((s) => s.video === state.video));
+}
+const stem = (w) => w.replace(/(ing|ed|es|s)$/, (m) => (w.length > m.length + 3 && !w.endsWith("ss") ? "" : m));
+const toks = (s) => (s.toLowerCase().match(/[a-z0-9]+/g) || []).filter((w) => w.length > 1).map(stem);
+const haystack = new Map(entries.map((n) => [n, { head: toks(n.id.replace(/-/g, " ") + " " + n.statement), all: toks([n.body, n.when, n.topic, n.subtheme].join(" ")) }]));
+function score(n) {
+  const q = toks(state.query); if (!q.length || n.type !== "entry") return 0;
+  const h = haystack.get(n); let s = 0;
+  for (const t of q) { const inHead = h.head.filter((w) => w.startsWith(t)).length, inAll = h.all.filter((w) => w.startsWith(t)).length;
+    if (!inHead && !inAll) return 0; s += 3 * inHead + inAll; }
+  return s;
+}
+function update() {
+  nodes.forEach((n) => (n.visible = passes(n)));
+  const hits = state.query ? entries.filter((n) => n.visible).map((n) => [score(n), n]).filter(([s]) => s > 0).sort((a, b) => b[0] - a[0]) : [];
+  const hitSet = new Set(hits.map(([, n]) => n));
+  const sel = state.selected && byId[state.selected];
+  const near = sel ? new Set([sel.id, ...neighbours[sel.id].map((x) => x.id)]) : null;
+  for (const [n, g] of nodeEls) {
+    const dim = near ? !near.has(n.id) : state.query ? !hitSet.has(n) : false;
+    g.classList.toggle("dim", dim); g.classList.toggle("hit", hitSet.has(n)); g.classList.toggle("sel", sel === n);
+    g.querySelector("text").style.display = $("#labels").checked || hitSet.has(n) || (near && near.has(n.id)) ? "" : "none";
+  }
+  for (const [e, line] of edgeEls) line.classList.toggle("dim", near ? !(e.source === sel.id || e.target === sel.id) : !!state.query);
+  $("#results").innerHTML = hits.slice(0, 12).map(([, n]) => `<div data-id="${esc(n.id)}"><code>#${esc(n.id)}</code> ${esc(n.statement)}</div>`).join("")
+    || (state.query ? '<p class="meta">No matches.</p>' : "");
+  $("#summary").textContent = `${entries.length} entries · ${videos.length} videos · ${edges.filter((e) => e.type === "contests").length} disagreements · generated ${G.generated}`;
+  alpha = Math.max(alpha, 0.25);
+  draw();
+}
+
+function renderBody(text) {
+  const inline = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/(^|[^\w#&])#([a-z0-9][a-z0-9-]*)/g, (m, pre, id) => byId[id] ? `${pre}<a class="ref" data-id="${id}">#${id}</a>` : m);
+  const out = []; let list = null;
+  for (const line of text.split("\n")) {
+    const ol = line.match(/^\d+\.\s+(.*)/), ul = line.match(/^[-*]\s+(.*)/);
+    const want = ol ? "ol" : ul ? "ul" : null;
+    if (list && list !== want) { out.push(`</${list}>`); list = null; }
+    if (want && !list) { out.push(`<${want}>`); list = want; }
+    if (want) out.push(`<li>${inline((ol || ul)[1])}</li>`); else if (line.trim()) out.push(`<p>${inline(line)}</p>`);
+  }
+  if (list) out.push(`</${list}>`);
+  return out.join("");
+}
+const RELATION = { refs: { out: "refers to", in: "referred to by" }, contests: { out: "contests", in: "contests" }, source: { out: "from video", in: "contributed" } };
+function nbList(n) {
+  return neighbours[n.id].filter((x) => x.edge.type !== "contests").map((x) => { const m = byId[x.id];
+    const name = m.type === "video" ? esc(m.title) : `<code>#${esc(m.id)}</code> ${esc(m.statement)}`;
+    return `<a class="nb" data-id="${esc(m.id)}"><small>${RELATION[x.edge.type][x.dir]}</small><br>${name}</a>`; }).join("");
+}
+function select(id) {
+  state.selected = id; update();
+  const n = id && byId[id], p = $("#panel");
+  if (!n) { p.innerHTML = '<p class="meta">Select a node or search to see an entry here.</p>'; history.replaceState(null, "", " "); return; }
+  history.replaceState(null, "", "#" + encodeURIComponent(id));
+  if (n.type === "video") {
+    p.innerHTML = `<h2>${esc(n.title)}</h2><p class="meta">${esc(n.channel)} · ${esc(n.speakers)} · ${esc(n.date)}</p>
+      <p>${esc(n.gist)}</p><p><a href="${esc(n.url)}" target="_blank" rel="noopener">Watch on YouTube ↗</a>
+      ${n.note ? ` · <a href="${esc(n.note)}" target="_blank">Source record</a>` : ""}</p>
+      <h3>Entries from this video (${neighbours[n.id].length})</h3>${nbList(n)}`;
+  } else {
+    const contests = neighbours[n.id].filter((x) => x.edge.type === "contests").map((x) =>
+      `<div class="contest-box">⚖️ Contested by <a class="ref" data-id="${esc(x.id)}">#${esc(x.id)}</a> — ${esc(byId[x.id].statement)}
+       ${x.edge.reason ? `<br><small><b>Hinges on:</b> ${esc(x.edge.reason)}</small>` : ""}</div>`).join("");
+    const sources = n.sources.map((s) => { const v = byId["video:" + s.video] || { url: "https://www.youtube.com/watch?v=" + s.video };
+      const stamps = s.timestamps.map((t) => `<a href="${esc(v.url)}&t=${t.seconds}s" target="_blank" rel="noopener">@${esc(t.label)}</a>`).join(" ");
+      return `<li><a class="ref" data-id="video:${esc(s.video)}">${esc(videoTitle(s.video))}</a> ${stamps}</li>`; }).join("");
+    p.innerHTML = `<h2>${esc(n.statement)}</h2>
+      <p><span class="kind">${esc(n.kind)}</span><span class="meta"><code>#${esc(n.id)}</code> · ${esc(n.topic)}${n.subtheme ? " › " + esc(n.subtheme) : ""}</span></p>
+      ${contests}${renderBody(n.body)}${n.when ? `<p><b>When:</b> ${esc(n.when)}</p>` : ""}
+      <h3>Sources</h3><ul>${sources}</ul><h3>Linked entries</h3>${nbList(n) || '<p class="meta">None.</p>'}`;
+  }
+  p.scrollTop = 0;
+}
+document.body.addEventListener("click", (ev) => { const a = ev.target.closest("[data-id]");
+  if (a && !a.closest("svg")) { ev.preventDefault(); select(a.dataset.id); } });
+
+// ---------- controls
+$("#areas").innerHTML = G.areas.map((a) => `<label><input type="checkbox" data-area="${a}" checked>
+  <span class="swatch" style="background:${AREA_COLOR[a]}"></span>${a} (${entries.filter((n) => n.area === a).length})</label>`).join("");
+$("#areas").addEventListener("change", (ev) => { const a = ev.target.dataset.area;
+  ev.target.checked ? state.areas.add(a) : state.areas.delete(a); update(); });
+[...new Set(entries.map((n) => n.kind))].sort().forEach((k) => $("#kind").insertAdjacentHTML("beforeend", `<option>${esc(k)}</option>`));
+videos.forEach((v) => $("#video").insertAdjacentHTML("beforeend", `<option value="${esc(v.video_id)}">${esc(v.title)}</option>`));
+$("#kind").onchange = (ev) => { state.kind = ev.target.value; update(); };
+$("#video").onchange = (ev) => { state.video = ev.target.value; update(); };
+$("#contestedOnly").onchange = (ev) => { state.contestedOnly = ev.target.checked; update(); };
+$("#showVideos").onchange = (ev) => { state.showVideos = ev.target.checked; alpha = 1; update(); };
+$("#labels").onchange = update;
+$("#q").addEventListener("input", (ev) => { state.query = ev.target.value; state.selected = null; update(); });
+$("#reset").onclick = () => { nodes.forEach((n) => (n.pinned = false)); alpha = 1; fit(); select(null); };
+$("#legend").innerHTML = Object.entries(KIND_SHAPE).map(([k, s]) =>
+  `<div><svg viewBox="-9 -9 18 18"><path d="${shapePath(s, 7)}" fill="#999"/></svg> ${k}</div>`).join("")
+  + '<div><svg viewBox="-9 -9 18 18"><rect x="-8" y="-6" width="16" height="12" rx="2" fill="#555"/></svg> video</div>';
+
+fit(); update();
+for (let i = 0; i < 250; i++) tick();
+draw();
+const start = decodeURIComponent(location.hash.slice(1)); if (start && byId[start]) select(start);
+window.addEventListener("resize", fit);
+</script>
+</body>
+</html>
