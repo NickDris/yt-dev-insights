@@ -10,6 +10,7 @@ Usage:
     python3 -I register.py <memory-dir> --lint           # check format, cross-references and graph freshness
     python3 -I register.py <memory-dir> --snapshot       # record the current state before an ingest
     python3 -I register.py <memory-dir> --changes --open # write changes.html: what changed since --snapshot
+    python3 -I register.py <memory-dir> --plan-lint <videoID>  # check staging/<videoID>.md before merging it
 
 Queries (add --full to print each entry's body and sources):
     python3 -I register.py <memory-dir> --search "code review"     # ranked full-text search
@@ -590,6 +591,178 @@ def video_report(memory, entries, vid, full):
     return "\n".join(out)
 
 
+# ---------------------------------------------------------------- merge plans
+
+PLAN_FIELD = re.compile(r"^(Claim|Quote|Evidence|Scope|Stake|Nearest|Action|Why|Contests|Agree|Hinge): ?(.*)$")
+PLAN_QUOTE = re.compile(r"^@((?:\d+:)?\d{1,2}:\d{2})\s+[\"“](.+)[\"”]$")
+PLAN_ACTION = re.compile(r"^(?:new (?P<topic>\S+)|merge #(?P<merge>[a-z0-9][a-z0-9-]*)|(?P<bare>park|drop))$")
+PARAGRAPH = re.compile(r"^\[((?:\d+:)?\d{1,2}:\d{2})\]\(")
+EVIDENCE = ("measured", "experience", "anecdote", "second-hand", "speculation")
+QUOTE_SLACK = 90  # seconds a quote's timestamp may sit from the start of the paragraph that holds it
+QUOTE_FORMAT = '@mm:ss "verbatim words"'
+CONTEST_FIELDS = {"Agree": "what both sides accept", "Hinge": "what the difference comes down to"}
+
+
+def normalize(text):
+    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def parse_plan(path):
+    """Candidates of a merge plan: '## <id>' blocks of 'Field: value' lines (Quote may repeat)."""
+    candidates, problems, current = [], [], None
+    for lineno, line in enumerate(open(path, encoding="utf-8").read().split("\n"), 1):
+        if line.startswith("## "):
+            current = {"id": line[3:].strip(), "line": lineno, "Quote": []}
+            candidates.append(current)
+        elif current is not None:
+            m = PLAN_FIELD.match(line)
+            if not m:
+                continue
+            field, value = m[1], m[2].strip()
+            if field == "Quote":
+                current["Quote"].append((lineno, value))
+            elif field in current:
+                problems.append(f"line {lineno}: ## {current['id']} has a second {field}: line")
+            else:
+                current[field] = value
+    return candidates, problems
+
+
+def transcript_paragraphs(path):
+    """[(start_seconds, normalized_text)] for each timestamped paragraph."""
+    paras = []
+    for line in open(path, encoding="utf-8"):
+        m = PARAGRAPH.match(line)
+        if m:
+            paras.append((to_seconds(m[1]), normalize(line[m.end():].split(")", 1)[-1])))
+    return paras
+
+
+def clock(secs):
+    h, m, s = secs // 3600, secs // 60 % 60, secs % 60
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
+
+
+def quote_problem(paras, ts, text):
+    """Why a quote doesn't check out against the transcript, or None if it does."""
+    words = normalize(text)
+    if len(words.split()) < 4:
+        return "is under four words; quote enough to show what was said"
+    starts = []
+    for i, (start, para) in enumerate(paras):
+        nxt = paras[i + 1][1] if i + 1 < len(paras) else ""
+        if words in para or (words in para + " " + nxt and words not in nxt):
+            starts.append(start)
+    if not starts:
+        return "isn't in the transcript (quote it verbatim; '...' can't bridge a gap)"
+    if all(abs(start - to_seconds(ts)) > QUOTE_SLACK for start in starts):
+        found = ", ".join(clock(s) for s in starts)
+        return f"is in the transcript, but at {found}, not @{ts}"
+    return None
+
+
+def plan_lint(memory, entries, vid):
+    path = os.path.join(memory, "staging", f"{vid}.md")
+    if not os.path.exists(path):
+        sys.exit(f"no merge plan at {os.path.relpath(path, memory)}")
+    transcript = os.path.join(memory, "transcripts", f"{vid}.md")
+    paras = transcript_paragraphs(transcript) if os.path.exists(transcript) else None
+    candidates, problems = parse_plan(path)
+    if paras is None:
+        problems.append(f"no transcript at transcripts/{vid}.md, so quotes can't be checked")
+    live = {e["id"] for e in entries}
+    aliases = {a: e["id"] for e in entries for a in e["aliases"]}
+    indexed = set(parse_index(memory))
+    seen = set()
+
+    def check_live(ref, what, where):
+        if ref not in live:
+            hint = f"; it was merged into #{aliases[ref]}" if ref in aliases else ""
+            problems.append(f"{where}: {what} #{ref} is not a live entry{hint}")
+
+    for c in candidates:
+        where = f"line {c['line']} ## {c['id']}"
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", c["id"]):
+            problems.append(f"{where}: the candidate id should be kebab-case")
+        if c["id"] in seen:
+            problems.append(f"{where}: duplicate candidate id")
+        seen.add(c["id"])
+        for field in ("Claim", "Evidence", "Action", "Why"):
+            if not c.get(field):
+                problems.append(f"{where}: missing {field}:")
+        if not c["Quote"]:
+            problems.append(f"{where}: needs at least one Quote: {QUOTE_FORMAT}")
+        for lineno, value in c["Quote"]:
+            q = PLAN_QUOTE.match(value)
+            if not q:
+                problems.append(f"line {lineno}: quote should read {QUOTE_FORMAT}")
+            elif paras is not None:
+                why = quote_problem(paras, q[1], q[2])
+                if why:
+                    problems.append(f"line {lineno}: the quote {why}")
+
+        evidence = c.get("Evidence", "")
+        grade = re.split(r"[\s:(]", evidence, maxsplit=1)[0]
+        if evidence and grade not in EVIDENCE:
+            problems.append(f"{where}: Evidence should start with one of {', '.join(EVIDENCE)}")
+
+        action = PLAN_ACTION.match(c.get("Action", ""))
+        if not action:
+            kind = None
+            if c.get("Action"):
+                problems.append(f"{where}: Action should be 'new <area>/<topic>', 'merge #id', 'park' or 'drop'")
+        elif action["topic"]:
+            kind = "new"
+        elif action["merge"]:
+            kind = "merge"
+        else:
+            kind = action["bare"]
+        c["kind"] = kind
+        filed = kind in ("new", "merge")  # the actions that write to topic files
+
+        if kind == "new":
+            topic = action["topic"].removesuffix(".md")
+            if topic.split("/")[0] not in AREAS or topic.count("/") != 1:
+                problems.append(f"{where}: new entries go in <area>/<topic> with area one of {', '.join(AREAS)}")
+            if c["id"] in live or c["id"] in aliases:
+                problems.append(f"{where}: #{c['id']} is already taken; merge into it or pick another id")
+            if not c.get("Nearest"):
+                problems.append(f"{where}: a new entry needs Nearest: the closest existing entries you ruled out "
+                                f"(or 'none' if the search found nothing close)")
+        if kind == "merge":
+            check_live(action["merge"], "merge target", where)
+        if c.get("Nearest") and c["Nearest"].lower() != "none":
+            for ref in ENTRY_REF.findall(c["Nearest"]):
+                check_live(ref, "nearest entry", where)
+
+        if filed and grade == "speculation":
+            problems.append(f"{where}: speculation doesn't go into topic files; park it, or split out the part "
+                            f"that is practice or evidence")
+        if filed and grade == "second-hand":
+            for ref in VIDEO.findall(evidence):
+                if ref in indexed:
+                    problems.append(f"{where}: this retells {ref}, which is already in memory; drop it, "
+                                    f"or check {ref}'s own entries say it")
+
+        if c.get("Contests"):
+            target = ENTRY_REF.findall(c["Contests"])
+            if len(target) != 1:
+                problems.append(f"{where}: Contests: should name one entry, '#id'")
+            else:
+                check_live(target[0], "contested entry", where)
+            if not filed:
+                problems.append(f"{where}: only a new or merged candidate can contest an entry")
+            for field, meaning in CONTEST_FIELDS.items():
+                if not c.get(field):
+                    problems.append(f"{where}: a contest needs {field}: {meaning}")
+        elif c.get("Agree") or c.get("Hinge"):
+            problems.append(f"{where}: Agree:/Hinge: only belong on a candidate with Contests:")
+
+    counts = collections.Counter(c.get("kind") or "unreadable" for c in candidates)
+    summary = ", ".join(f"{n} {k}" for k, n in sorted(counts.items())) or "none"
+    return problems, f"{len(candidates)} candidate(s): {summary}"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("memory", help="path to the memory/ directory")
@@ -613,6 +786,7 @@ def main():
     ap.add_argument("--contested", action="store_true", help="list every disagreement")
     ap.add_argument("--video", metavar="VIDEO_ID", help="what one video contributed")
     ap.add_argument("--full", action="store_true", help="print bodies and sources too")
+    ap.add_argument("--plan-lint", metavar="VIDEO_ID", help="check memory/staging/<VIDEO_ID>.md before merging it")
     args = ap.parse_args()
 
     entries, problems = parse(args.memory)
@@ -622,6 +796,13 @@ def main():
         for p in problems:
             print(p)
         print(f"{len(entries)} entries, {len(problems)} problem(s)", file=sys.stderr)
+        sys.exit(1 if problems else 0)
+
+    if args.plan_lint:
+        problems, summary = plan_lint(args.memory, entries, args.plan_lint)
+        for p in problems:
+            print(p)
+        print(f"{summary}; {len(problems)} problem(s)", file=sys.stderr)
         sys.exit(1 if problems else 0)
 
     if args.snapshot:
