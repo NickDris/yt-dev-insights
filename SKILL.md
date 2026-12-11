@@ -120,14 +120,9 @@ python3 -I <skill-dir>/scripts/register.py <skill-dir>/memory --changes --open \
   --skipped "<videoID>: already in memory"
 ```
 
-It diffs memory against the step 1 snapshot and writes `memory/changes.html`, a single-page presentation with one slide per part: the videos added, the ideas worth acting on, new entries, entries merged into (with changed wording marked), new disagreements, reorganization, and the topic files that changed. Pass `--highlight` for each of the 3–5 entries most worth acting on, in order, and `--skipped` once for each video you left out, with the reason. Never edit changes.html by hand; rerun the command if you change memory again.
+Pass `--highlight` for each of the 3–5 entries most worth acting on, in order, and `--skipped` once for each video you left out, with the reason. If you change memory again, rerun the command rather than editing changes.html.
 
-Then tell the user, briefly, in chat:
-- which videos were added, and which were skipped (already in memory, duplicate link, no captions)
-- the 3–5 ideas from this batch most worth acting on
-- what merged into existing knowledge and what it contested
-- which topic files changed, and any reorganization (new topic file, entries moved or merged)
-- that the full summary is open in their browser (`memory/changes.html`)
+Then reply in a few lines: which videos were added or skipped, and that the full summary is open in their browser. The page covers the rest.
 
 ## Answering questions from memory
 
