@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YT dev insights — memory update</title>
+<!-- Template for register.py --changes, which inlines the change data below. Don't edit memory/changes.html by hand. -->
+<style>
+  :root { --eng: #4e79a7; --agent: #e8873a; --eco: #59a14f; --contest: #d62728; --ink: #1d1d1f; --muted: #6e6e73;
+          --line: #e3e3e8; --bg: #f5f5f7; --card: #fff; --ins: #e3f6e5; --del: #fde8e8; }
+  * { box-sizing: border-box; }
+  html { scroll-snap-type: y proximity; scroll-behavior: smooth; }
+  body { margin: 0; font: 15px/1.5 -apple-system, system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+  section { min-height: 100vh; padding: 64px max(32px, calc((100vw - 1040px) / 2)) 72px; scroll-snap-align: start;
+            border-bottom: 1px solid var(--line); }
+  section.title { display: flex; flex-direction: column; justify-content: center;
+                  background: linear-gradient(135deg, #1d1d1f 0%, #2c3e50 100%); color: #fff; }
+  .eyebrow { text-transform: uppercase; letter-spacing: .12em; font-size: 12px; color: var(--muted); margin: 0 0 6px; }
+  .title .eyebrow { color: #a1a1a6; }
+  h1 { font-size: 52px; line-height: 1.1; margin: 0 0 12px; letter-spacing: -.02em; }
+  h2 { font-size: 34px; margin: 0 0 6px; letter-spacing: -.01em; }
+  .lede { color: var(--muted); margin: 0 0 28px; font-size: 16px; }
+  .title .lede { color: #c7c7cc; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 14px; margin-top: 36px; }
+  .stat { background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); border-radius: 14px; padding: 16px 18px; }
+  .stat b { display: block; font-size: 40px; line-height: 1; margin-bottom: 6px; }
+  .stat span { color: #c7c7cc; font-size: 13px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
+  .card { background: var(--card); border-radius: 14px; padding: 18px 20px; box-shadow: 0 1px 2px rgba(0,0,0,.06);
+          border-top: 4px solid var(--line); }
+  .card h3 { font-size: 17px; line-height: 1.35; margin: 6px 0 8px; }
+  .card h3 a { color: inherit; text-decoration: none; }
+  .card h3 a:hover { text-decoration: underline; }
+  .card p { margin: 6px 0; }
+  .card .meta, .meta { color: var(--muted); font-size: 13px; }
+  .area-engineering { border-top-color: var(--eng); } .area-agentic-workflows { border-top-color: var(--agent); }
+  .area-ecosystem { border-top-color: var(--eco); }
+  .pill { display: inline-block; font-size: 12px; padding: 1px 9px; border-radius: 10px; background: #eee; margin: 0 4px 4px 0; }
+  .pill.area { color: #fff; } .pill.engineering { background: var(--eng); } .pill.agentic-workflows { background: var(--agent); }
+  .pill.ecosystem { background: var(--eco); } .pill.tag { background: #eef3fa; color: #2a5db0; }
+  .pill.contest { background: #fff0f0; color: var(--contest); }
+  .body { white-space: pre-wrap; font-size: 14px; }
+  ins { background: var(--ins); text-decoration: none; border-radius: 3px; }
+  del { background: var(--del); color: #a33; border-radius: 3px; }
+  .area-block { margin: 28px 0 0; } .area-block > h3 { font-size: 14px; text-transform: uppercase; letter-spacing: .06em; margin: 0 0 12px; }
+  .versus { display: grid; grid-template-columns: 1fr auto 1fr; gap: 16px; align-items: stretch; margin-bottom: 20px; }
+  .versus .vs { align-self: center; font-weight: 700; color: var(--contest); font-size: 20px; }
+  .hinge { grid-column: 1 / -1; background: #fff5f5; border-left: 4px solid var(--contest); padding: 10px 14px; border-radius: 6px; }
+  .highlight { display: grid; grid-template-columns: 56px 1fr; gap: 16px; margin-bottom: 16px; }
+  .highlight .n { font-size: 40px; font-weight: 700; color: #c7c7cc; line-height: 1; }
+  table { width: 100%; border-collapse: collapse; background: var(--card); border-radius: 14px; overflow: hidden;
+          box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 14px; }
+  th { background: #fafafa; font-weight: 600; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  ul.plain { padding-left: 20px; } ul.plain li { margin: 6px 0; }
+  a { color: #2a5db0; }
+  code { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; background: #f0f0f3; padding: 1px 5px; border-radius: 4px; }
+  .empty { color: var(--muted); font-style: italic; }
+  nav { position: fixed; right: 18px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 10px; z-index: 5; }
+  nav a { width: 10px; height: 10px; border-radius: 50%; background: #c7c7cc; display: block; position: relative; }
+  nav a.on { background: #2a5db0; transform: scale(1.3); }
+  nav a span { position: absolute; right: 18px; top: -5px; white-space: nowrap; background: #1d1d1f; color: #fff; font-size: 12px;
+               padding: 2px 8px; border-radius: 6px; opacity: 0; pointer-events: none; transition: opacity .15s; }
+  nav a:hover span { opacity: 1; }
+  .hint { position: fixed; left: 18px; bottom: 14px; font-size: 12px; color: var(--muted); }
+  @media print { section { min-height: auto; page-break-after: always; } nav, .hint { display: none; } }
+</style>
+</head>
+<body>
+<nav id="nav"></nav>
+<main id="deck"></main>
+<div class="hint">↑ ↓ or space to move between slides</div>
+
+<script>
+const D = /*__CHANGES_DATA__*/null;
+const AREA_COLOR = { "engineering": "var(--eng)", "agentic-workflows": "var(--agent)", "ecosystem": "var(--eco)" };
+const AREA_LABEL = { "engineering": "Engineering", "agentic-workflows": "Agentic workflows", "ecosystem": "Ecosystem" };
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+const graphLink = (id) => `graph.html#${encodeURIComponent(id)}`;
+const fmt = (iso) => iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "";
+
+const DIFF_TAG = { "+": "ins", "-": "del" };
+function diff(segs) {
+  return segs.map(([op, t]) => DIFF_TAG[op] ? `<${DIFF_TAG[op]}>${esc(t)}</${DIFF_TAG[op]}>` : esc(t)).join("");
+}
+
+function pills(e, extra = []) {
+  return `<span class="pill area ${esc(e.area)}">${esc(AREA_LABEL[e.area] || e.area)}</span>` +
+         `<span class="pill">${esc(e.kind)}</span>` +
+         (e.contested ? `<span class="pill contest">⚖️ contested</span>` : "") +
+         extra.map((t) => `<span class="pill tag">${esc(t)}</span>`).join("");
+}
+
+function entryCard(e, { body = true, extra = [], heading, text } = {}) {
+  return `<div class="card area-${esc(e.area)}">
+    <div>${pills(e, extra)}</div>
+    <h3><a href="${graphLink(e.id)}" title="Open in the knowledge graph">${heading ?? esc(e.statement)}</a></h3>
+    ${body && (text ?? e.body) ? `<div class="body">${text ?? esc(e.body)}</div>` : ""}
+    ${e.when ? `<p class="meta">When: ${esc(e.when)}</p>` : ""}
+    <p class="meta"><code>#${esc(e.id)}</code> · ${esc(e.topic)} · ${plural(e.videos.length, "source")}</p>
+  </div>`;
+}
+
+function byArea(list, render) {
+  return D.areas.filter((a) => list.some((e) => e.area === a)).map((a) =>
+    `<div class="area-block"><h3 style="color:${AREA_COLOR[a] || "inherit"}">${esc(AREA_LABEL[a] || a)}</h3>
+     <div class="grid">${list.filter((e) => e.area === a).map(render).join("")}</div></div>`).join("");
+}
+
+const slides = [];
+const slide = (id, label, html, cls = "") => slides.push({ id, label, html, cls });
+
+// 1. Title
+const stats = [
+  [D.videos.length, "videos added"], [D.added.length, "new entries"], [D.merged.length, "entries updated"],
+  [D.contests.length, "new disagreements"], [D.moved.length + D.removed.length, "moved or removed"],
+];
+slide("title", "Overview", `
+  <p class="eyebrow">YT dev insights · memory update</p>
+  <h1>${D.videos.length ? plural(D.videos.length, "video") + " folded into memory" : "Memory changes"}</h1>
+  <p class="lede">${D.since ? `Changes since ${esc(fmt(D.since))}` : "No earlier snapshot: everything in memory is shown as new"} · generated ${esc(fmt(D.generated))}<br>
+  The knowledge base now holds ${plural(D.total_entries, "entry", "entries")} from ${plural(D.total_videos, "video")}.</p>
+  <div class="stats">${stats.map(([n, l]) => `<div class="stat"><b>${n}</b><span>${l}</span></div>`).join("")}</div>`, "title");
+
+// 2. Videos
+if (D.videos.length || D.skipped.length) {
+  slide("videos", "Videos", `
+    <p class="eyebrow">Sources</p><h2>Videos in this batch</h2>
+    <p class="lede">What was watched, and what each one contributed.</p>
+    <div class="grid">${D.videos.map((v) => `<div class="card">
+      <p class="meta">${esc(v.channel)} · ${esc(v.date)}</p>
+      <h3><a href="${esc(v.url)}" target="_blank" rel="noopener">${esc(v.title)}</a></h3>
+      <p class="meta">${esc(v.speakers)}</p>
+      <p>${esc(v.gist)}</p>
+      <div><span class="pill tag">${plural(v.new, "new entry", "new entries")}</span><span class="pill tag">merged into ${v.merged}</span>
+      ${v.note ? `<a class="meta" href="${esc(v.note)}">source record</a>` : ""}</div>
+    </div>`).join("")}</div>
+    ${D.skipped.length ? `<h3 style="margin-top:28px">Skipped</h3><ul class="plain">${D.skipped.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>` : ""}`);
+}
+
+// 3. Highlights
+if (D.highlights.length) {
+  slide("highlights", "Worth acting on", `
+    <p class="eyebrow">Takeaways</p><h2>Most worth acting on</h2>
+    <p class="lede">The ideas from this batch to try first.</p>
+    ${D.highlights.map((e, i) => `<div class="highlight"><div class="n">${i + 1}</div>${entryCard(e)}</div>`).join("")}`);
+}
+
+// 4. New entries
+if (D.added.length) {
+  slide("new", "New entries", `
+    <p class="eyebrow">New knowledge</p><h2>${plural(D.added.length, "new entry", "new entries")}</h2>
+    <p class="lede">Ideas memory didn't hold before, filed by area.</p>
+    ${byArea(D.added, (e) => entryCard(e))}`);
+}
+
+// 5. Merged / updated
+if (D.merged.length) {
+  slide("merged", "Merged", `
+    <p class="eyebrow">Reinforced knowledge</p><h2>Merged into existing entries</h2>
+    <p class="lede">Existing ideas that gained a source or got sharper. <ins>Added</ins> and <del>removed</del> wording is marked.</p>
+    ${byArea(D.merged, (e) => entryCard(e, {
+      extra: e.tags.concat(e.new_sources.map((v) => "+ " + v)),
+      heading: diff(e.statement_diff),
+      text: diff(e.body_diff),
+    }))}`);
+}
+
+// 6. Disagreements
+if (D.contests.length) {
+  slide("contests", "Disagreements", `
+    <p class="eyebrow">Contested</p><h2>${plural(D.contests.length, "new disagreement")}</h2>
+    <p class="lede">Both positions are kept. What decides between them:</p>
+    ${D.contests.map((c) => `<div class="versus">
+      ${entryCard(c.a, { body: false })}<div class="vs">vs</div>${entryCard(c.b, { body: false })}
+      <div class="hinge"><b>Hinges on:</b> ${esc(c.reason || "(no reason given)")}</div></div>`).join("")}`);
+}
+
+// 7. Reorganization
+if (D.moved.length || D.removed.length || D.topics.some((t) => t.created)) {
+  const created = D.topics.filter((t) => t.created);
+  slide("reorg", "Reorganization", `
+    <p class="eyebrow">Structure</p><h2>Reorganization</h2>
+    <p class="lede">New topic files, entries that moved, and entries merged away.</p>
+    ${created.length ? `<h3>New topic files</h3><ul class="plain">${created.map((t) => `<li><code>topics/${esc(t.topic)}.md</code></li>`).join("")}</ul>` : ""}
+    ${D.moved.length ? `<h3>Moved</h3><ul class="plain">${D.moved.map((m) => `<li><a href="${graphLink(m.id)}"><code>#${esc(m.id)}</code></a> ${esc(m.statement)}<br>
+      <span class="meta">${esc(m.from)} → ${esc(m.to)}</span></li>`).join("")}</ul>` : ""}
+    ${D.removed.length ? `<h3>Removed or merged away</h3><ul class="plain">${D.removed.map((e) => `<li><del><code>#${esc(e.id)}</code> ${esc(e.statement)}</del>
+      <span class="meta">(was in ${esc(e.topic)})</span></li>`).join("")}</ul>` : ""}`);
+}
+
+// 8. Files
+if (D.topics.length) {
+  slide("files", "Files", `
+    <p class="eyebrow">Where it landed</p><h2>Topic files changed</h2>
+    <p class="lede">Open <a href="graph.html">graph.html</a> to explore the whole knowledge base.</p>
+    <table><tr><th>Topic file</th><th>New</th><th>Updated</th><th>Moved in</th><th>Moved out</th><th>Removed</th></tr>
+    ${D.topics.map((t) => `<tr><td><code>topics/${esc(t.topic)}.md</code>${t.created ? ' <span class="pill tag">created</span>' : ""}</td>
+      ${["new", "merged", "moved_in", "moved_out", "removed"].map((k) => `<td class="num">${t[k] || ""}</td>`).join("")}</tr>`).join("")}
+    </table>`);
+}
+
+if (slides.length === 1) {
+  slides[0].html += `<p class="lede" style="margin-top:28px">Nothing in memory changed since the snapshot.</p>`;
+}
+
+document.getElementById("deck").innerHTML = slides.map((s) =>
+  `<section id="${s.id}" class="${s.cls}">${s.html}</section>`).join("");
+document.getElementById("nav").innerHTML = slides.map((s) =>
+  `<a href="#${s.id}"><span>${esc(s.label)}</span></a>`).join("");
+
+const sections = [...document.querySelectorAll("section")];
+const dots = [...document.querySelectorAll("nav a")];
+const current = () => {
+  const mid = window.scrollY + window.innerHeight / 3;
+  return Math.max(0, sections.findLastIndex((s) => s.offsetTop <= mid));
+};
+const mark = () => { const i = current(); dots.forEach((d, j) => d.classList.toggle("on", i === j)); };
+window.addEventListener("scroll", mark, { passive: true });
+mark();
+document.addEventListener("keydown", (ev) => {
+  if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  const step = { ArrowDown: 1, PageDown: 1, " ": ev.shiftKey ? -1 : 1, ArrowUp: -1, PageUp: -1 }[ev.key];
+  if (step === undefined) return;
+  ev.preventDefault();
+  const next = sections[Math.min(sections.length - 1, Math.max(0, current() + step))];
+  next.scrollIntoView({ behavior: "smooth" });
+});
+</script>
+</body>
+</html>

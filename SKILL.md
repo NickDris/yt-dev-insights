@@ -14,6 +14,8 @@ Everything lives under this skill's directory (`<skill-dir>` below is the folder
 ├── MAP.md            # generated outline of every entry; the table of contents
 ├── graph.json        # generated: entries, videos and their links (refs, contests, sources)
 ├── graph.html        # generated: interactive view of graph.json; open it in a browser
+├── changes.html      # generated: slide-style summary of what the last ingest changed
+├── .snapshot.json    # generated: state before the last ingest, which changes.html is diffed against
 ├── INDEX.md          # one row per processed video; the ledger used for video dedupe
 ├── sources.md        # channels/speakers: who they are, what they're credible on
 ├── transcripts/      # cleaned transcripts (<video_id>.md), for re-reading details later
@@ -40,6 +42,10 @@ Create a new topic file when a theme recurs and doesn't fit (e.g. `ecosystem/sec
 
 ### 1. Check what's already known
 
+- Snapshot memory before you change anything, so the summary at the end can show what this batch changed:
+  ```bash
+  python3 -I <skill-dir>/scripts/register.py <skill-dir>/memory --snapshot
+  ```
 - Read `memory/INDEX.md`. The video ID (the 11 characters after `v=` or `youtu.be/`) is the dedupe key. If the ID is already listed, skip the video and tell the user, unless they explicitly ask for a re-process. Collapse duplicate URLs within a request, because pasted lists often repeat a link with a different `&t=`.
 - Read `memory/MAP.md` so you know what the knowledge base already holds and how it's organized. You'll merge into it in step 4. If MAP.md is missing or stale, regenerate it: `python3 -I <skill-dir>/scripts/register.py <skill-dir>/memory --map`.
 
@@ -106,11 +112,22 @@ Path: `memory/videos/<upload-date>_<channel-slug>_<short-title-slug>.md`, from t
 
 ### 7. Report back
 
-Tell the user, briefly:
+Show the user a summary of what changed. Generate it and open it in their browser:
+
+```bash
+python3 -I <skill-dir>/scripts/register.py <skill-dir>/memory --changes --open \
+  --highlight <id> --highlight <id> --highlight <id> \
+  --skipped "<videoID>: already in memory"
+```
+
+It diffs memory against the step 1 snapshot and writes `memory/changes.html`, a single-page presentation with one slide per part: the videos added, the ideas worth acting on, new entries, entries merged into (with changed wording marked), new disagreements, reorganization, and the topic files that changed. Pass `--highlight` for each of the 3–5 entries most worth acting on, in order, and `--skipped` once for each video you left out, with the reason. Never edit changes.html by hand; rerun the command if you change memory again.
+
+Then tell the user, briefly, in chat:
 - which videos were added, and which were skipped (already in memory, duplicate link, no captions)
 - the 3–5 ideas from this batch most worth acting on
 - what merged into existing knowledge and what it contested
 - which topic files changed, and any reorganization (new topic file, entries moved or merged)
+- that the full summary is open in their browser (`memory/changes.html`)
 
 ## Answering questions from memory
 
