@@ -8,6 +8,8 @@ Usage:
     python3 -I register.py <memory-dir> --similar        # likely duplicate entries, most similar first
     python3 -I register.py <memory-dir> --map            # regenerate MAP.md, graph.json and graph.html
     python3 -I register.py <memory-dir> --lint           # check format, cross-references and graph freshness
+    python3 -I register.py <memory-dir> --snapshot       # record the current state before an ingest
+    python3 -I register.py <memory-dir> --changes --open # write changes.html: what changed since --snapshot
 
 Queries (add --full to print each entry's body and sources):
     python3 -I register.py <memory-dir> --search "code review"     # ranked full-text search
@@ -24,6 +26,7 @@ Entry format in topics/<area>/<topic>.md:
 import argparse
 import collections
 import datetime
+import difflib
 import glob
 import hashlib
 import json
@@ -32,6 +35,7 @@ import itertools
 import os
 import re
 import sys
+import webbrowser
 
 KINDS = {"practice", "anti-pattern", "heuristic", "workflow", "mental-model", "tool", "claim"}
 HEADING = re.compile(r"^### (?P<id>[a-z0-9][a-z0-9-]*) · (?P<kind>[a-z-]+)(?P<contested> · ⚖️)? — (?P<statement>.+)$")
@@ -269,6 +273,117 @@ def write_graph(memory, graph):
         f.write(html)
 
 
+# ---------------------------------------------------------------- changes
+
+SNAPSHOT = ".snapshot.json"
+STALE_SNAPSHOT = datetime.timedelta(hours=6)  # older than one ingest usually takes
+
+
+def state(memory, entries):
+    """What --changes compares: entries, disagreements, indexed videos and topic files."""
+    by_id = {e["id"]: e for e in entries}
+    contests = {}
+    for e in entries:
+        for other in e["contests"]:
+            if other in by_id:
+                pair = "|".join(sorted((e["id"], other)))
+                contests.setdefault(pair, e["reasons"].get(other) or by_id[other]["reasons"].get(e["id"], ""))
+    return {
+        "taken": datetime.datetime.now().isoformat(timespec="minutes"),
+        "entries": {e["id"]: {"kind": e["kind"], "statement": e["statement"], "topic": e["topic"],
+                              "area": e["topic"].split("/")[0], "contested": e["contested"],
+                              "body": body_text(e), "when": e["when"],
+                              "videos": list(dict.fromkeys(e["videos"]))} for e in entries},
+        "contests": contests,
+        "videos": parse_index(memory),
+        "topics": [os.path.relpath(p, os.path.join(memory, "topics"))[:-3] for p in topic_files(memory)],
+    }
+
+
+def word_diff(old, new):
+    """[op, text] segments; op is '=', '+' or '-'."""
+    a, b = re.split(r"(\s+)", old), re.split(r"(\s+)", new)
+    out = []
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op == "equal":
+            out.append(["=", "".join(a[i1:i2])])
+        if op in ("delete", "replace"):
+            out.append(["-", "".join(a[i1:i2])])
+        if op in ("insert", "replace"):
+            out.append(["+", "".join(b[j1:j2])])
+    return out
+
+
+def build_changes(before, now, highlights, skipped):
+    old, new = before["entries"], now["entries"]
+
+    def card(i):
+        return dict(new[i], id=i)
+
+    added = [card(i) for i in new if i not in old]
+    merged, edited, moved = [], [], []
+    for i, n in new.items():
+        o = old.get(i)
+        if o is None:
+            continue
+        if o["topic"] != n["topic"]:
+            moved.append({"id": i, "statement": n["statement"], "area": n["area"], "from": o["topic"], "to": n["topic"]})
+        tags = []
+        new_sources = [v for v in n["videos"] if v not in o["videos"]]  # shown as "+ <videoID>" pills, not a tag
+        if o["statement"] != n["statement"]:
+            tags.append("heading sharpened")
+        if o["body"] != n["body"] or o["when"] != n["when"]:
+            tags.append("body updated")
+        if o["kind"] != n["kind"]:
+            tags.append(f"was {o['kind']}")
+        if n["contested"] and not o["contested"]:
+            tags.append("now contested")
+        if tags or new_sources:
+            change = dict(card(i), tags=tags, new_sources=new_sources,
+                          statement_diff=word_diff(o["statement"], n["statement"]),
+                          body_diff=word_diff(o["body"], n["body"]))
+            # Merged means a new source reinforced the entry; anything else is an edit (wording, a repointed link).
+            if new_sources:
+                merged.append(change)
+            else:
+                edited.append(change)
+    removed = [dict(old[i], id=i) for i in old if i not in new]
+    contests = []
+    for pair, reason in now["contests"].items():
+        if pair not in before["contests"]:
+            a, b = pair.split("|")
+            contests.append({"a": card(a), "b": card(b), "reason": reason})
+    videos = []
+    for vid, meta in now["videos"].items():
+        if vid in before["videos"]:
+            continue
+        videos.append(dict(meta, new=sum(vid in e["videos"] for e in added),
+                           merged=sum(vid in e["new_sources"] for e in merged)))
+    touched = {e["topic"] for e in added + merged + edited + removed} | {m[k] for m in moved for k in ("from", "to")}
+    topics = [{"topic": t, "new": sum(e["topic"] == t for e in added),
+               "merged": sum(e["topic"] == t for e in merged), "edited": sum(e["topic"] == t for e in edited),
+               "moved_in": sum(m["to"] == t for m in moved), "moved_out": sum(m["from"] == t for m in moved),
+               "removed": sum(e["topic"] == t for e in removed),
+               "created": t not in before["topics"]} for t in sorted(touched)]
+    picks = [card(h) for h in highlights if h in new]
+    return {
+        "generated": now["taken"], "since": before.get("taken"), "areas": AREAS,
+        "videos": videos, "skipped": skipped, "highlights": picks, "added": added, "merged": merged, "edited": edited,
+        "moved": moved, "removed": removed, "contests": contests, "topics": topics,
+        "total_entries": len(new), "total_videos": len(now["videos"]),
+    }
+
+
+def write_changes(memory, data):
+    template = os.path.join(os.path.dirname(os.path.abspath(__file__)), "changes_template.html")
+    payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+    html = open(template, encoding="utf-8").read().replace("/*__CHANGES_DATA__*/null", payload)
+    out = os.path.abspath(os.path.join(memory, "changes.html"))
+    with open(out, "w", encoding="utf-8") as f:
+        f.write(html)
+    return out
+
+
 # ---------------------------------------------------------------- queries
 
 def tokens(text):
@@ -450,6 +565,13 @@ def main():
     ap.add_argument("--threshold", type=float, default=0.2, help="similarity cut-off for --similar (0-1)")
     ap.add_argument("--map", action="store_true", help="write MAP.md, graph.json and graph.html")
     ap.add_argument("--lint", action="store_true")
+    ap.add_argument("--snapshot", action="store_true", help=f"record the current state in {SNAPSHOT} for --changes")
+    ap.add_argument("--changes", action="store_true", help="write changes.html: what changed since --snapshot")
+    ap.add_argument("--highlight", action="append", default=[], metavar="ID",
+                    help="with --changes: an entry worth acting on (repeatable, in order)")
+    ap.add_argument("--skipped", action="append", default=[], metavar="TEXT",
+                    help="with --changes: a video left out and why, e.g. 'abc123def45: already in memory'")
+    ap.add_argument("--open", action="store_true", help="with --changes: open changes.html in the browser")
     ap.add_argument("--search", help="ranked full-text search")
     ap.add_argument("--related", metavar="ID", help="entries linked to, contesting or co-sourced with ID")
     ap.add_argument("--depth", type=int, default=1, help="hops for --related (default 1)")
@@ -467,6 +589,39 @@ def main():
             print(p)
         print(f"{len(entries)} entries, {len(problems)} problem(s)", file=sys.stderr)
         sys.exit(1 if problems else 0)
+
+    if args.snapshot:
+        with open(os.path.join(args.memory, SNAPSHOT), "w", encoding="utf-8") as f:
+            json.dump(state(args.memory, entries), f, ensure_ascii=False)
+        print(f"snapshot of {len(entries)} entries written to {SNAPSHOT}")
+        return
+
+    if args.changes:
+        snap = os.path.join(args.memory, SNAPSHOT)
+        if os.path.exists(snap):
+            before = json.load(open(snap, encoding="utf-8"))
+            age = datetime.datetime.now() - datetime.datetime.fromisoformat(before["taken"])
+            print(f"comparing against the snapshot from {before['taken']}")
+            if age > STALE_SNAPSHOT:
+                print(f"the snapshot is {age.days}d {age.seconds // 3600}h old; if it wasn't taken at the start of "
+                      f"this ingest, the page also shows earlier changes", file=sys.stderr)
+        else:
+            print(f"no {SNAPSHOT}: everything counts as new (run --snapshot before the next ingest)", file=sys.stderr)
+            before = {"taken": None, "entries": {}, "contests": {}, "videos": {}, "topics": []}
+        now = state(args.memory, entries)
+        highlights = [h.lstrip("#") for h in args.highlight]
+        unknown = [h for h in highlights if h not in now["entries"]]
+        if unknown:
+            print(f"--highlight: no entry {', '.join('#' + h for h in unknown)}", file=sys.stderr)
+        data = build_changes(before, now, highlights, args.skipped)
+        out = write_changes(args.memory, data)
+        print(f"wrote {out}: {len(data['videos'])} video(s) added, {len(data['added'])} new, "
+              f"{len(data['merged'])} merged into, {len(data['edited'])} edited, {len(data['moved'])} moved, "
+              f"{len(data['removed'])} removed, "
+              f"{len(data['contests'])} new disagreement(s)")
+        if args.open:
+            webbrowser.open("file://" + out)
+        return
 
     if args.similar:
         for score, a, b in similar(entries, args.threshold):
