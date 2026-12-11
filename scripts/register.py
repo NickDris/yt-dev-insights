@@ -36,7 +36,7 @@ import sys
 KINDS = {"practice", "anti-pattern", "heuristic", "workflow", "mental-model", "tool", "claim"}
 HEADING = re.compile(r"^### (?P<id>[a-z0-9][a-z0-9-]*) · (?P<kind>[a-z-]+)(?P<contested> · ⚖️)? — (?P<statement>.+)$")
 SOURCES = re.compile(r"^Sources: (.+)$")
-VIDEO = re.compile(r"\b([A-Za-z0-9_-]{11})\b")
+VIDEO = re.compile(r"(?<![A-Za-z0-9_-])([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])")  # IDs may start with "-"
 ENTRY_REF = re.compile(r"(?<![\w#&])#([a-z0-9][a-z0-9-]*)")
 CONTESTS = re.compile(r"^Contests: #([a-z0-9][a-z0-9-]*)\s*(?:—\s*(.*))?$")
 TIMESTAMP = re.compile(r"@((?:\d+:)?\d{1,2}:\d{2})")
