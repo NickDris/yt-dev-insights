@@ -120,7 +120,7 @@ python3 -I <skill-dir>/scripts/register.py <skill-dir>/memory --changes --open \
   --skipped "<videoID>: already in memory"
 ```
 
-Pass `--highlight` for each of the 3–5 entries most worth acting on, in order, and `--skipped` once for each video you left out, with the reason. If you change memory again, rerun the command rather than editing changes.html.
+Pass `--highlight` for each of the 3–5 entries most worth acting on, in order, and `--skipped` once for each video you left out, with the reason (omit it if nothing was skipped). It prints the snapshot time it compared against; if that isn't from step 1 of this ingest, the page includes earlier changes too, so say so. If you change memory again, rerun the command rather than editing changes.html.
 
 Then reply in a few lines: which videos were added or skipped, and that the full summary is open in their browser. The page covers the rest.
 

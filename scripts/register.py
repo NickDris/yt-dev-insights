@@ -276,6 +276,7 @@ def write_graph(memory, graph):
 # ---------------------------------------------------------------- changes
 
 SNAPSHOT = ".snapshot.json"
+STALE_SNAPSHOT = datetime.timedelta(hours=6)  # older than one ingest usually takes
 
 
 def state(memory, entries):
@@ -320,7 +321,7 @@ def build_changes(before, now, highlights, skipped):
         return dict(new[i], id=i)
 
     added = [card(i) for i in new if i not in old]
-    merged, moved = [], []
+    merged, edited, moved = [], [], []
     for i, n in new.items():
         o = old.get(i)
         if o is None:
@@ -328,9 +329,7 @@ def build_changes(before, now, highlights, skipped):
         if o["topic"] != n["topic"]:
             moved.append({"id": i, "statement": n["statement"], "area": n["area"], "from": o["topic"], "to": n["topic"]})
         tags = []
-        new_sources = [v for v in n["videos"] if v not in o["videos"]]
-        if new_sources:
-            tags.append("new source")
+        new_sources = [v for v in n["videos"] if v not in o["videos"]]  # shown as "+ <videoID>" pills, not a tag
         if o["statement"] != n["statement"]:
             tags.append("heading sharpened")
         if o["body"] != n["body"] or o["when"] != n["when"]:
@@ -339,10 +338,15 @@ def build_changes(before, now, highlights, skipped):
             tags.append(f"was {o['kind']}")
         if n["contested"] and not o["contested"]:
             tags.append("now contested")
-        if tags:
-            merged.append(dict(card(i), tags=tags, new_sources=new_sources,
-                               statement_diff=word_diff(o["statement"], n["statement"]),
-                               body_diff=word_diff(o["body"], n["body"])))
+        if tags or new_sources:
+            change = dict(card(i), tags=tags, new_sources=new_sources,
+                          statement_diff=word_diff(o["statement"], n["statement"]),
+                          body_diff=word_diff(o["body"], n["body"]))
+            # Merged means a new source reinforced the entry; anything else is an edit (wording, a repointed link).
+            if new_sources:
+                merged.append(change)
+            else:
+                edited.append(change)
     removed = [dict(old[i], id=i) for i in old if i not in new]
     contests = []
     for pair, reason in now["contests"].items():
@@ -355,16 +359,16 @@ def build_changes(before, now, highlights, skipped):
             continue
         videos.append(dict(meta, new=sum(vid in e["videos"] for e in added),
                            merged=sum(vid in e["new_sources"] for e in merged)))
-    touched = {e["topic"] for e in added + merged + removed} | {m[k] for m in moved for k in ("from", "to")}
+    touched = {e["topic"] for e in added + merged + edited + removed} | {m[k] for m in moved for k in ("from", "to")}
     topics = [{"topic": t, "new": sum(e["topic"] == t for e in added),
-               "merged": sum(e["topic"] == t for e in merged),
+               "merged": sum(e["topic"] == t for e in merged), "edited": sum(e["topic"] == t for e in edited),
                "moved_in": sum(m["to"] == t for m in moved), "moved_out": sum(m["from"] == t for m in moved),
                "removed": sum(e["topic"] == t for e in removed),
                "created": t not in before["topics"]} for t in sorted(touched)]
     picks = [card(h) for h in highlights if h in new]
     return {
         "generated": now["taken"], "since": before.get("taken"), "areas": AREAS,
-        "videos": videos, "skipped": skipped, "highlights": picks, "added": added, "merged": merged,
+        "videos": videos, "skipped": skipped, "highlights": picks, "added": added, "merged": merged, "edited": edited,
         "moved": moved, "removed": removed, "contests": contests, "topics": topics,
         "total_entries": len(new), "total_videos": len(now["videos"]),
     }
@@ -374,7 +378,7 @@ def write_changes(memory, data):
     template = os.path.join(os.path.dirname(os.path.abspath(__file__)), "changes_template.html")
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     html = open(template, encoding="utf-8").read().replace("/*__CHANGES_DATA__*/null", payload)
-    out = os.path.join(memory, "changes.html")
+    out = os.path.abspath(os.path.join(memory, "changes.html"))
     with open(out, "w", encoding="utf-8") as f:
         f.write(html)
     return out
@@ -596,6 +600,11 @@ def main():
         snap = os.path.join(args.memory, SNAPSHOT)
         if os.path.exists(snap):
             before = json.load(open(snap, encoding="utf-8"))
+            age = datetime.datetime.now() - datetime.datetime.fromisoformat(before["taken"])
+            print(f"comparing against the snapshot from {before['taken']}")
+            if age > STALE_SNAPSHOT:
+                print(f"the snapshot is {age.days}d {age.seconds // 3600}h old; if it wasn't taken at the start of "
+                      f"this ingest, the page also shows earlier changes", file=sys.stderr)
         else:
             print(f"no {SNAPSHOT}: everything counts as new (run --snapshot before the next ingest)", file=sys.stderr)
             before = {"taken": None, "entries": {}, "contests": {}, "videos": {}, "topics": []}
@@ -606,11 +615,12 @@ def main():
             print(f"--highlight: no entry {', '.join('#' + h for h in unknown)}", file=sys.stderr)
         data = build_changes(before, now, highlights, args.skipped)
         out = write_changes(args.memory, data)
-        print(f"wrote {os.path.relpath(out)}: {len(data['videos'])} video(s) added, {len(data['added'])} new, "
-              f"{len(data['merged'])} updated, {len(data['moved'])} moved, {len(data['removed'])} removed, "
+        print(f"wrote {out}: {len(data['videos'])} video(s) added, {len(data['added'])} new, "
+              f"{len(data['merged'])} merged into, {len(data['edited'])} edited, {len(data['moved'])} moved, "
+              f"{len(data['removed'])} removed, "
               f"{len(data['contests'])} new disagreement(s)")
         if args.open:
-            webbrowser.open("file://" + os.path.abspath(out))
+            webbrowser.open("file://" + out)
         return
 
     if args.similar:
