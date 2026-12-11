@@ -1,4 +1,6 @@
 .DS_Store
 __pycache__/
 *.pyc
-/memory/
+# memory/ is personal; only the video links ship with the skill
+/memory/*
+!/memory/LINKS.md
