@@ -19,6 +19,7 @@ Everything lives under this skill's directory (`<skill-dir>` below is the folder
 ├── INDEX.md          # one row per processed video; the ledger used for video dedupe
 ├── sources.md        # channels/speakers: who they are, what they're credible on
 ├── transcripts/      # cleaned transcripts (<video_id>.md), for re-reading details later
+├── staging/          # merge plans (<video_id>.md): each idea's evidence and what it does to memory
 ├── videos/           # one short source record per video
 └── topics/           # THE KNOWLEDGE: one entry per idea, organized by area
     ├── engineering/          # practice that holds with or without agents
@@ -47,7 +48,7 @@ Create a new topic file when a theme recurs and doesn't fit (e.g. `ecosystem/sec
   python3 -I <skill-dir>/scripts/register.py <skill-dir>/memory --snapshot
   ```
 - Read `memory/INDEX.md`. The video ID (the 11 characters after `v=` or `youtu.be/`) is the dedupe key. If the ID is already listed, skip the video and tell the user, unless they explicitly ask for a re-process. Collapse duplicate URLs within a request, because pasted lists often repeat a link with a different `&t=`.
-- Read `memory/MAP.md` so you know what the knowledge base already holds and how it's organized. You'll merge into it in step 4. If MAP.md is missing or stale, regenerate it: `python3 -I <skill-dir>/scripts/register.py <skill-dir>/memory --map`.
+- Read `memory/MAP.md` so you know what the knowledge base already holds and how it's organized. You'll check every candidate idea against it in step 4. If MAP.md is missing or stale, regenerate it: `python3 -I <skill-dir>/scripts/register.py <skill-dir>/memory --map`.
 
 ### 2. Fetch the transcript
 
@@ -69,23 +70,53 @@ Long videos run 10–20k words. Read all of it, in chunks if needed. The concret
 
 Pull out the ideas worth keeping, the ones a practitioner could act on or would want to know. Be specific: "write tests" is worthless, but "generate behavioural tests from the spec before any code, and feed failures back to the agent. A spec alone let the agent drift" is knowledge. Capture the *how* and the *why*, and the conditions under which it holds. Step-by-step ways of working become `workflow` entries. If/then decision rules become `heuristic` entries; these are often the most useful thing in a video, so watch for them.
 
-### 4. Merge into the topic files: one entry per idea
+Don't touch the topic files yet. Each idea becomes a candidate in the merge plan first.
 
-This step decides whether the knowledge base stays organized or turns into a pile. For each idea:
+### 4. Consolidate: decide what each idea does to memory
 
-1. **Look for an existing entry that says the same thing,** even in other words or another file. MAP.md lists every entry's statement. Also run `register.py <memory> --grep <keyword>` with a couple of synonyms. "Read agent output before requesting review" and "don't send unread AI code to reviewers" are the same entry. So are "SlopCodeBench shows quality degrading" and "agents make codebases worse over time".
-2. **It exists:** merge into it. Fold any new nuance, condition or step into the body, sharpen the heading if the new source states it better, and add the video ID to `Sources:`. Don't append "Speaker B also says…". The entry should read as one piece of distilled knowledge, not a list of opinions.
-3. **It's new:** write it in the one best-fitting topic file, using the format in `references/templates.md`:
-   ```
-   ### <id> · <kind> [· ⚖️] — <statement>
-   <body: how / why / caveats, or numbered steps for a workflow>
-   When: <scope, only if it matters>
-   Sources: <videoID>[ @mm:ss]
-   ```
-   The `id` is a kebab-case name for the idea (`read-before-review`), and it never changes. Don't reuse an ID that was merged away. State the heading so it could go into a CLAUDE.md as-is.
-4. **It contradicts an existing entry:** keep both positions as separate entries, add `· ⚖️` to both headings, and add `Contests: #other-id — <what the disagreement hinges on>` to each. Disagreements usually come down to context (team size, project lifespan), so say which.
-5. **It's a specific instance of an existing idea:** fold it into that entry as the *how*. "Encode review comments as Semgrep rules" is one way of doing "turn any correction you make twice into a rule", so it belongs in that entry's body, not in an entry of its own. The test: would someone following the general entry need the specific one as a separate rule? If not, it's part of the general entry. Tool entries describe the tool and what people think of it; the practice of using it lives in the practice entry.
-6. **It's related but distinct:** keep separate entries and link them with `→ #id` in the body rather than restating the other idea.
+Write `memory/staging/<videoID>.md` from the merge-plan template in `references/templates.md`, with one `## <id>` block per candidate idea. Only the decisions in this file reach the topic files, so they need to be right here. Writing straight into topic files is how overstated claims, retold sources and mis-framed disagreements got in before.
+
+For each candidate:
+
+1. **Quote it.** Copy the words that carry the idea verbatim from the transcript, with the paragraph's timestamp. If you can't find a passage that says it, you're paraphrasing your own conclusion, so drop it.
+2. **Grade the evidence** by what the speaker actually offers:
+   - `measured`: a benchmark, study or numbers
+   - `experience`: something they do repeatedly and describe in detail
+   - `anecdote`: one incident
+   - `second-hand: <who>`: they're retelling someone else, such as a host recapping an earlier guest; name the video ID if you know it
+   - `speculation`: a forecast or opinion with nothing behind it
+
+   State the claim no stronger than the quote does ("several generations" needs several generations of evidence). If a candidate mixes a practice with a forecast, split it, because the two pass different gates. Note the speaker's stake (selling the tool, consulting on it) and the scope it comes from (greenfield, solo, a large org).
+3. **Find the nearest existing entries,** even ones in other words or another file. Use MAP.md, `register.py <memory> --search "<the claim>"`, and `--grep <keyword>` with a couple of synonyms. "Read agent output before requesting review" and "don't send unread AI code to reviewers" are the same entry. So are "SlopCodeBench shows quality degrading" and "agents make codebases worse over time". Also grep `memory/staging/` for parked candidates: if this video backs one, the new entry cites both videos. List what you looked at in `Nearest:` (or `none`).
+4. **Choose the action** and say why in `Why:`:
+   - `merge #id`: it's the same idea, or a specific instance of it. "Encode review comments as Semgrep rules" is one way of doing "turn any correction you make twice into a rule", so it goes in that entry's body. The test: would someone following the general entry need the specific one as a separate rule? If not, merge. Tool entries describe the tool and what people think of it; the practice of using it lives in the practice entry.
+   - `new <area>/<topic>`: a distinct idea, in the one topic file where it's most actionable. If it's related to something but distinct, it'll link with `→ #id` rather than restate it.
+   - `park`: plausible but too weak to file, usually speculation. It waits in this plan until another source backs it.
+   - `drop`: not worth keeping, or a retelling of a video already in memory (that video's own entries carry it).
+5. **If it contradicts an entry,** add `Contests: #id`. Read that entry's source passage in its transcript first. Many apparent disagreements are two speakers talking about different things. Write `Agree:` (what both sides accept) and `Hinge:` (what the difference comes down to, usually context such as team size or project lifespan). If nothing is left after `Agree:`, it isn't a contest.
+
+Then check the plan, and fix it until it's clean:
+
+```bash
+python3 -I <skill-dir>/scripts/register.py <skill-dir>/memory --plan-lint <videoID>
+```
+
+It checks that every quote appears verbatim in the transcript near its timestamp. It also checks that targets are live entries and new IDs are free, and that speculation isn't filed. It rejects retellings of videos already in memory, and contests without `Agree:` and `Hinge:`. In a batch, plan every video before merging any, and merge candidates that say the same thing across plans into one.
+
+### 5. Merge the plan into the topic files
+
+Carry out each `new` and `merge` action, and nothing that isn't in the plan. If writing an entry shows a decision was wrong, change the plan, rerun `--plan-lint`, then write.
+
+- **`merge`:** fold the new nuance, condition or step into the body, sharpen the heading if the new source states it better, and add the video ID to `Sources:`. Don't append "Speaker B also says…". The entry should read as one piece of distilled knowledge, not a list of opinions.
+- **`new`:** write it in the planned topic file, using the format in `references/templates.md`:
+  ```
+  ### <id> · <kind> [· ⚖️] — <statement>
+  <body: how / why / caveats, or numbered steps for a workflow>
+  When: <scope, only if it matters>
+  Sources: <videoID>[ @mm:ss]
+  ```
+  The `id` is the candidate's id, a kebab-case name for the idea (`read-before-review`), and it never changes. Don't reuse an ID that was merged away. State the heading so it could go into a CLAUDE.md as-is.
+- **`Contests:`:** add `· ⚖️` to both headings, and `Contests: #other-id — <Agree and Hinge in a sentence or two>` to both entries.
 
 When you've integrated the batch, check for duplicates that slipped through:
 
@@ -93,15 +124,15 @@ When you've integrated the batch, check for duplicates that slipped through:
 python3 -I <skill-dir>/scripts/register.py <skill-dir>/memory --similar
 ```
 
-It lists pairs of entries with overlapping wording. It's a hint: it misses duplicates worded differently and flags pairs that are only related. For each pair, apply the instance test from point 5 rather than asking whether the wording differs. Merge the real duplicates and instances, and skim the MAP outline for duplicates worded differently.
+It lists pairs of entries with overlapping wording. It's a hint: it misses duplicates worded differently and flags pairs that are only related. For each pair, apply the instance test from step 4 rather than asking whether the wording differs. Merge the real duplicates and instances, and skim the MAP outline for duplicates worded differently.
 
 To merge, keep one entry and delete the other. Add `Aliases: #<deleted-id>` to the kept entry, plus any IDs on the deleted entry's own `Aliases:` line, so old links still resolve. Then repoint `→ #id` references in topic files to the kept ID.
 
-### 5. Write the video's source record
+### 6. Write the video's source record
 
-Path: `memory/videos/<upload-date>_<channel-slug>_<short-title-slug>.md`, from the template in `references/templates.md`. This is a short record, not a summary of the insights, because the knowledge lives in the topic entries. It holds YAML metadata, a 2–4 sentence TL;DR, a `Contributed` list (new entries, entries merged into, entries contested), and a critical read: how far to trust the video (measured vs anecdotal, where it applies, conflicts of interest such as the speaker selling the tool, caption uncertainties).
+Path: `memory/videos/<upload-date>_<channel-slug>_<short-title-slug>.md`, from the template in `references/templates.md`. This is a short record, not a summary of the insights, because the knowledge lives in the topic entries. It holds YAML metadata, a 2–4 sentence TL;DR, a `Contributed` list taken from the plan (new entries, entries merged into, entries contested, candidates parked), and a critical read: how far to trust the video (the plan's evidence grades, where it applies, conflicts of interest such as the speaker selling the tool, caption uncertainties).
 
-### 6. Update the ledger, map and lint
+### 7. Update the ledger, map and lint
 
 - Add a row to `memory/INDEX.md`: ID, date, channel, speakers, title linked to the URL, link to the note, a one-line gist.
 - Add or update the channel and speakers in `memory/sources.md`.
@@ -112,7 +143,7 @@ Path: `memory/videos/<upload-date>_<channel-slug>_<short-title-slug>.md`, from t
   ```
   `--map` writes MAP.md, graph.json and graph.html together. Never edit those three by hand. Fix whatever lint reports: malformed headings, duplicate IDs, dangling `→ #id` references, references to a merged-away ID, an alias that is still a live ID or is claimed twice, a `Contests:` that isn't mirrored on the other entry, entries with no sources, topic files outside an area folder, sources missing from INDEX, and a stale or missing graph.json (rerun `--map`).
 
-### 7. Report back
+### 8. Report back
 
 Show the user a summary of what changed. Generate it and open it in their browser:
 
@@ -124,7 +155,7 @@ python3 -I <skill-dir>/scripts/register.py <skill-dir>/memory --changes --open \
 
 Pass `--highlight` for each of the 3–5 entries most worth acting on, in order, and `--skipped` once for each video you left out, with the reason (omit it if nothing was skipped). It prints the snapshot time it compared against; if that isn't from step 1 of this ingest, the page includes earlier changes too, so say so. If it warns that an entry was removed without an alias, or that an alias no longer resolves, add the missing `Aliases:` to the entry it went into and rerun (a deliberate deletion needs no alias). If you change memory again, rerun the command rather than editing changes.html.
 
-Then reply in a few lines: which videos were added or skipped, and that the full summary is open in their browser. The page covers the rest.
+Then reply in a few lines: which videos were added or skipped, anything you parked as too weak to file, and that the full summary is open in their browser. The page covers the rest.
 
 ## Answering questions from memory
 
