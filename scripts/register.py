@@ -21,6 +21,7 @@ Queries (add --full to print each entry's body and sources):
 Entry format in topics/<area>/<topic>.md:
     ### <id> · <kind> [· ⚖️] — <statement>
     <body>
+    Aliases: #<merged-away-id>[, #<id>...]   # only on an entry that absorbed duplicates
     Sources: <videoID>[ @mm:ss][, <videoID>...]
 """
 import argparse
@@ -42,6 +43,7 @@ HEADING = re.compile(r"^### (?P<id>[a-z0-9][a-z0-9-]*) · (?P<kind>[a-z-]+)(?P<c
 SOURCES = re.compile(r"^Sources: (.+)$")
 VIDEO = re.compile(r"(?<![A-Za-z0-9_-])([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])")  # IDs may start with "-"
 ENTRY_REF = re.compile(r"(?<![\w#&])#([a-z0-9][a-z0-9-]*)")
+ALIASES = re.compile(r"^Aliases: (#[a-z0-9][a-z0-9-]*(?:, #[a-z0-9][a-z0-9-]*)*)$")
 CONTESTS = re.compile(r"^Contests: #([a-z0-9][a-z0-9-]*)\s*(?:—\s*(.*))?$")
 TIMESTAMP = re.compile(r"@((?:\d+:)?\d{1,2}:\d{2})")
 AREAS = ["engineering", "agentic-workflows", "ecosystem"]
@@ -81,7 +83,7 @@ def parse(memory):
                     continue
                 current = dict(m.groupdict(), contested=bool(m["contested"]), topic=rel, subtheme=subtheme,
                                where=where, body=[], videos=[], timestamps={}, contests=[],
-                               reasons={}, refs=[], when="")
+                               reasons={}, refs=[], when="", aliases=[])
                 entries.append(current)
             elif current is not None:
                 s = SOURCES.match(line)
@@ -91,6 +93,13 @@ def parse(memory):
                         if vids:
                             current["videos"].append(vids[0])
                             current["timestamps"].setdefault(vids[0], []).extend(TIMESTAMP.findall(chunk))
+                    continue
+                if line.startswith("Aliases:"):
+                    a = ALIASES.match(line)
+                    if a:
+                        current["aliases"] += ENTRY_REF.findall(a[1])
+                    else:
+                        problems.append(f"{where}: aliases line doesn't match 'Aliases: #id[, #id...]': {line[:90]}")
                     continue
                 current["body"].append(line)
                 c = CONTESTS.match(line)
@@ -159,13 +168,27 @@ def lint(memory, entries, problems):
             if indexed and v not in indexed:
                 problems.append(f"{e['where']}: source {v} is not in INDEX.md")
 
+    merged_into = {}
+    for e in entries:
+        for a in e["aliases"]:
+            if a in by_id:
+                problems.append(f"{e['where']}: alias #{a} is a live entry id (an alias is the id of an entry merged away)")
+            elif a in merged_into:
+                problems.append(f"{e['where']}: alias #{a} is also claimed by #{merged_into[a]}")
+            merged_into.setdefault(a, e["id"])
+
     for path in topic_files(memory) + sorted(glob.glob(os.path.join(memory, "videos", "*.md"))):
         rel = os.path.relpath(path, memory)
+        in_topics = rel.startswith("topics" + os.sep)
         for lineno, line in enumerate(strip_comments(open(path, encoding="utf-8").read()).split("\n"), 1):
             c = CONTESTS.match(line)
             for ref in ([c[1]] if c else []) + line_refs(line):
-                if ref not in by_id:
+                if ref in by_id:
+                    continue
+                if ref not in merged_into:
                     problems.append(f"{rel}:{lineno}: #{ref} points to no topic entry")
+                elif in_topics:  # video notes may keep a merged-away id; topic files point at the live entry
+                    problems.append(f"{rel}:{lineno}: #{ref} was merged into #{merged_into[ref]}; point to that instead")
 
     for e in entries:
         for other in e["contests"]:
@@ -239,7 +262,7 @@ def build_graph(memory, entries):
         nodes.append({
             "id": e["id"], "type": "entry", "kind": e["kind"], "statement": e["statement"],
             "area": e["topic"].split("/")[0], "topic": e["topic"], "subtheme": e["subtheme"],
-            "contested": e["contested"], "body": body_text(e), "when": e["when"],
+            "contested": e["contested"], "body": body_text(e), "when": e["when"], "aliases": e["aliases"],
             "sources": [{"video": v, "timestamps": [{"label": t, "seconds": to_seconds(t)}
                                                     for t in e["timestamps"].get(v, [])]}
                         for v in dict.fromkeys(e["videos"])],
@@ -293,7 +316,8 @@ def state(memory, entries):
         "entries": {e["id"]: {"kind": e["kind"], "statement": e["statement"], "topic": e["topic"],
                               "area": e["topic"].split("/")[0], "contested": e["contested"],
                               "body": body_text(e), "when": e["when"],
-                              "videos": list(dict.fromkeys(e["videos"]))} for e in entries},
+                              "videos": list(dict.fromkeys(e["videos"])), "aliases": e["aliases"]}
+                    for e in entries},
         "contests": contests,
         "videos": parse_index(memory),
         "topics": [os.path.relpath(p, os.path.join(memory, "topics"))[:-3] for p in topic_files(memory)],
@@ -317,8 +341,12 @@ def word_diff(old, new):
 def build_changes(before, now, highlights, skipped):
     old, new = before["entries"], now["entries"]
 
+    merged_into = {a: i for i, e in new.items() for a in e.get("aliases", [])}
+    absorbed = [dict(old[i], id=i, into=merged_into[i]) for i in old if i not in new and i in merged_into]
+    removed = [dict(old[i], id=i) for i in old if i not in new and i not in merged_into]
+
     def card(i):
-        return dict(new[i], id=i)
+        return dict(new[i], id=i, absorbed=[a["id"] for a in absorbed if a["into"] == i])
 
     added = [card(i) for i in new if i not in old]
     merged, edited, moved = [], [], []
@@ -338,16 +366,18 @@ def build_changes(before, now, highlights, skipped):
             tags.append(f"was {o['kind']}")
         if n["contested"] and not o["contested"]:
             tags.append("now contested")
+        entry = card(i)
+        tags += [f"absorbed #{a}" for a in entry["absorbed"]]
         if tags or new_sources:
-            change = dict(card(i), tags=tags, new_sources=new_sources,
+            change = dict(entry, tags=tags, new_sources=new_sources,
                           statement_diff=word_diff(o["statement"], n["statement"]),
                           body_diff=word_diff(o["body"], n["body"]))
-            # Merged means a new source reinforced the entry; anything else is an edit (wording, a repointed link).
-            if new_sources:
+            # Merged means a new source or an absorbed duplicate reinforced the entry; anything else is an edit
+            # (wording, a repointed link).
+            if new_sources or entry["absorbed"]:
                 merged.append(change)
             else:
                 edited.append(change)
-    removed = [dict(old[i], id=i) for i in old if i not in new]
     contests = []
     for pair, reason in now["contests"].items():
         if pair not in before["contests"]:
@@ -359,17 +389,21 @@ def build_changes(before, now, highlights, skipped):
             continue
         videos.append(dict(meta, new=sum(vid in e["videos"] for e in added),
                            merged=sum(vid in e["new_sources"] for e in merged)))
-    touched = {e["topic"] for e in added + merged + edited + removed} | {m[k] for m in moved for k in ("from", "to")}
+    touched = ({e["topic"] for e in added + merged + edited + removed + absorbed}
+               | {m[k] for m in moved for k in ("from", "to")})
     topics = [{"topic": t, "new": sum(e["topic"] == t for e in added),
                "merged": sum(e["topic"] == t for e in merged), "edited": sum(e["topic"] == t for e in edited),
                "moved_in": sum(m["to"] == t for m in moved), "moved_out": sum(m["from"] == t for m in moved),
-               "removed": sum(e["topic"] == t for e in removed),
+               "removed": sum(e["topic"] == t for e in removed + absorbed),
                "created": t not in before["topics"]} for t in sorted(touched)]
     picks = [card(h) for h in highlights if h in new]
+    # Aliases recorded before this batch that no longer resolve: their holder was merged away without passing them on.
+    lost = [a for e in old.values() for a in e.get("aliases", []) if a not in new and a not in merged_into]
     return {
         "generated": now["taken"], "since": before.get("taken"), "areas": AREAS,
         "videos": videos, "skipped": skipped, "highlights": picks, "added": added, "merged": merged, "edited": edited,
-        "moved": moved, "removed": removed, "contests": contests, "topics": topics,
+        "moved": moved, "removed": removed, "absorbed": absorbed, "lost_aliases": lost,
+        "contests": contests, "topics": topics,
         "total_entries": len(new), "total_videos": len(now["videos"]),
     }
 
@@ -617,8 +651,14 @@ def main():
         out = write_changes(args.memory, data)
         print(f"wrote {out}: {len(data['videos'])} video(s) added, {len(data['added'])} new, "
               f"{len(data['merged'])} merged into, {len(data['edited'])} edited, {len(data['moved'])} moved, "
-              f"{len(data['removed'])} removed, "
+              f"{len(data['absorbed'])} merged away, {len(data['removed'])} removed, "
               f"{len(data['contests'])} new disagreement(s)")
+        for e in data["removed"]:
+            print(f"#{e['id']} was removed and no entry lists it in Aliases:; if it was merged, "
+                  f"add 'Aliases: #{e['id']}' to the entry it went into and rerun", file=sys.stderr)
+        for a in data["lost_aliases"]:
+            print(f"alias #{a} no longer resolves: its entry was merged away without passing it on; "
+                  f"add it to the Aliases: line of the entry that absorbed it and rerun", file=sys.stderr)
         if args.open:
             webbrowser.open("file://" + out)
         return

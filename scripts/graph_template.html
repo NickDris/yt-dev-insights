@@ -287,7 +287,10 @@ $("#legend").innerHTML = Object.entries(KIND_SHAPE).map(([k, s]) =>
 fit(); update();
 for (let i = 0; i < 250; i++) tick();
 draw();
-const start = decodeURIComponent(location.hash.slice(1)); if (start && byId[start]) select(start);
+// Old links to an entry that was merged away open the entry it was merged into.
+const aliasOf = Object.fromEntries(nodes.flatMap((n) => (n.aliases || []).map((a) => [a, n.id])));
+const hashId = decodeURIComponent(location.hash.slice(1)), start = byId[hashId] ? hashId : aliasOf[hashId];
+if (start) select(start);
 window.addEventListener("resize", fit);
 </script>
 </body>

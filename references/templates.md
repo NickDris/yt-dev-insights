@@ -39,6 +39,7 @@ Entry rules:
 - `Contests: #id — <what the disagreement hinges on>` on both sides of a disagreement, with `· ⚖️` in both headings.
 - `Sources:` lists the video IDs the entry came from. A timestamp is optional; add one when it helps someone find the passage.
 - Reference another entry with `→ #id` rather than restating it.
+- `Aliases: #old-id[, #older-id]` on an entry that absorbed duplicates, just above `Sources:`. It lists the IDs merged into it, including any the absorbed entry already carried, so old links still resolve. A merged-away ID is never reused.
 
 ## memory/videos/<date>_<channel>_<slug>.md
 

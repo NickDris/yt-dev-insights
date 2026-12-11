@@ -82,7 +82,7 @@ This step decides whether the knowledge base stays organized or turns into a pil
    When: <scope, only if it matters>
    Sources: <videoID>[ @mm:ss]
    ```
-   The `id` is a kebab-case name for the idea (`read-before-review`), and it never changes. State the heading so it could go into a CLAUDE.md as-is.
+   The `id` is a kebab-case name for the idea (`read-before-review`), and it never changes. Don't reuse an ID that was merged away. State the heading so it could go into a CLAUDE.md as-is.
 4. **It contradicts an existing entry:** keep both positions as separate entries, add `· ⚖️` to both headings, and add `Contests: #other-id — <what the disagreement hinges on>` to each. Disagreements usually come down to context (team size, project lifespan), so say which.
 5. **It's a specific instance of an existing idea:** fold it into that entry as the *how*. "Encode review comments as Semgrep rules" is one way of doing "turn any correction you make twice into a rule", so it belongs in that entry's body, not in an entry of its own. The test: would someone following the general entry need the specific one as a separate rule? If not, it's part of the general entry. Tool entries describe the tool and what people think of it; the practice of using it lives in the practice entry.
 6. **It's related but distinct:** keep separate entries and link them with `→ #id` in the body rather than restating the other idea.
@@ -93,7 +93,9 @@ When you've integrated the batch, check for duplicates that slipped through:
 python3 -I <skill-dir>/scripts/register.py <skill-dir>/memory --similar
 ```
 
-It lists pairs of entries with overlapping wording. It's a hint: it misses duplicates worded differently and flags pairs that are only related. For each pair, apply the instance test from point 5 rather than asking whether the wording differs. Merge the real duplicates and instances (keep one ID and repoint any `→ #id` references to it), and skim the MAP outline for duplicates worded differently.
+It lists pairs of entries with overlapping wording. It's a hint: it misses duplicates worded differently and flags pairs that are only related. For each pair, apply the instance test from point 5 rather than asking whether the wording differs. Merge the real duplicates and instances, and skim the MAP outline for duplicates worded differently.
+
+To merge, keep one entry and delete the other. Add `Aliases: #<deleted-id>` to the kept entry, plus any IDs on the deleted entry's own `Aliases:` line, so old links still resolve. Then repoint `→ #id` references in topic files to the kept ID.
 
 ### 5. Write the video's source record
 
@@ -108,7 +110,7 @@ Path: `memory/videos/<upload-date>_<channel-slug>_<short-title-slug>.md`, from t
   python3 -I <skill-dir>/scripts/register.py <skill-dir>/memory --map
   python3 -I <skill-dir>/scripts/register.py <skill-dir>/memory --lint
   ```
-  `--map` writes MAP.md, graph.json and graph.html together. Never edit those three by hand. Fix whatever lint reports: malformed headings, duplicate IDs, dangling `→ #id` references, a `Contests:` that isn't mirrored on the other entry, entries with no sources, topic files outside an area folder, sources missing from INDEX, and a stale or missing graph.json (rerun `--map`).
+  `--map` writes MAP.md, graph.json and graph.html together. Never edit those three by hand. Fix whatever lint reports: malformed headings, duplicate IDs, dangling `→ #id` references, references to a merged-away ID, an alias that is still a live ID or is claimed twice, a `Contests:` that isn't mirrored on the other entry, entries with no sources, topic files outside an area folder, sources missing from INDEX, and a stale or missing graph.json (rerun `--map`).
 
 ### 7. Report back
 
@@ -120,7 +122,7 @@ python3 -I <skill-dir>/scripts/register.py <skill-dir>/memory --changes --open \
   --skipped "<videoID>: already in memory"
 ```
 
-Pass `--highlight` for each of the 3–5 entries most worth acting on, in order, and `--skipped` once for each video you left out, with the reason (omit it if nothing was skipped). It prints the snapshot time it compared against; if that isn't from step 1 of this ingest, the page includes earlier changes too, so say so. If you change memory again, rerun the command rather than editing changes.html.
+Pass `--highlight` for each of the 3–5 entries most worth acting on, in order, and `--skipped` once for each video you left out, with the reason (omit it if nothing was skipped). It prints the snapshot time it compared against; if that isn't from step 1 of this ingest, the page includes earlier changes too, so say so. If it warns that an entry was removed without an alias, or that an alias no longer resolves, add the missing `Aliases:` to the entry it went into and rerun (a deliberate deletion needs no alias). If you change memory again, rerun the command rather than editing changes.html.
 
 Then reply in a few lines: which videos were added or skipped, and that the full summary is open in their browser. The page covers the rest.
 
