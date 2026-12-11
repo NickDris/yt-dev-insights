@@ -9,12 +9,12 @@ Writes <out-dir>/<video_id>.md (transcript with a metadata header) and prints a
 JSON summary (id, title, channel, upload_date, duration, url, transcript_path,
 caption_type, word_count) to stdout.
 
-Manual subtitles are preferred over auto-generated captions. Auto captions use
-YouTube's "rolling" format, where every line is repeated across cues; those
-repeats are removed here.
+Manual subtitles are preferred over auto-generated captions, and original-language
+auto captions over machine-translated ones. Only the chosen track is downloaded.
+Auto captions use YouTube's "rolling" format, where every line is repeated across
+cues; those repeats are removed here.
 """
 import argparse
-import glob
 import html
 import json
 import os
@@ -36,17 +36,15 @@ def video_id(url_or_id):
     sys.exit(f"Could not find a video id in: {url_or_id}")
 
 
-def download(vid, lang, workdir):
-    cmd = [
-        "yt-dlp", "--skip-download", "--write-info-json",
-        "--write-subs", "--write-auto-subs",
-        "--sub-langs", f"{lang},{lang}-orig,{lang}-.*",
-        "--sub-format", "vtt",
-        "--no-warnings", "--quiet",
-        "-o", os.path.join(workdir, "%(id)s.%(ext)s"),
-        f"https://www.youtube.com/watch?v={vid}",
-    ]
-    r = subprocess.run(cmd, capture_output=True, text=True)
+def yt_dlp(vid, workdir, *args):
+    cmd = ["yt-dlp", "--skip-download", "--no-warnings", "--quiet", *args,
+           "-o", os.path.join(workdir, "%(id)s.%(ext)s"),
+           f"https://www.youtube.com/watch?v={vid}"]
+    return subprocess.run(cmd, capture_output=True, text=True)
+
+
+def fetch_info(vid, workdir):
+    r = yt_dlp(vid, workdir, "--write-info-json")
     info_path = os.path.join(workdir, f"{vid}.info.json")
     if not os.path.exists(info_path):
         sys.exit(f"yt-dlp failed for {vid}:\n{r.stderr.strip()}")
@@ -54,20 +52,35 @@ def download(vid, lang, workdir):
         return json.load(f)
 
 
-def pick_subtitle(info, vid, lang, workdir):
-    """Return (path, caption_type). Prefer human-made subtitles."""
-    manual = [k for k in (info.get("subtitles") or {}) if k == lang or k.startswith(lang + "-")]
-    files = {os.path.basename(p)[len(vid) + 1:-4]: p for p in glob.glob(os.path.join(workdir, f"{vid}.*.vtt"))}
-    for key in manual:
-        if key in files:
-            return files[key], "manual"
+def choose_track(info, lang):
+    """Return (track, caption_type) for exactly one subtitle track.
+
+    Prefer human-made subtitles, then the original-language auto captions
+    (`<lang>-orig`). A plain auto `<lang>` track is a machine translation when
+    YouTube thinks the video is in another language; those are heavily
+    rate-limited (HTTP 429), so it is only the last resort.
+    """
+    def matches(tracks):
+        keys = [k for k in (tracks or {}) if k == lang or k.startswith(lang + "-")]
+        return sorted(keys, key=lambda k: (k != lang, k))
+
+    manual = matches(info.get("subtitles"))
+    if manual:
+        return manual[0], "manual"
+    auto = info.get("automatic_captions") or {}
     for key in (f"{lang}-orig", lang):
-        if key in files:
-            return files[key], "auto"
-    if files:
-        key = sorted(files)[0]
-        return files[key], "auto"
+        if key in auto:
+            return key, "auto"
     return None, None
+
+
+def download_track(vid, track, caption_type, workdir):
+    flag = "--write-subs" if caption_type == "manual" else "--write-auto-subs"
+    r = yt_dlp(vid, workdir, flag, "--sub-langs", track, "--sub-format", "vtt")
+    path = os.path.join(workdir, f"{vid}.{track}.vtt")
+    if not os.path.exists(path):
+        sys.exit(f"yt-dlp could not download the '{track}' subtitles for {vid}:\n{r.stderr.strip()}")
+    return path
 
 
 def parse_vtt(path):
@@ -126,11 +139,11 @@ def main():
     vid = video_id(args.url)
     os.makedirs(args.out_dir, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=f"yt-{vid}-") as workdir:
-        info = download(vid, args.lang, workdir)
-        sub, caption_type = pick_subtitle(info, vid, args.lang, workdir)
-        if not sub:
-            sys.exit(f"No '{args.lang}' subtitles available for {vid}. "
-                     "Try --lang with another language code, or add --cookies-from-browser if YouTube is rate-limiting.")
+        info = fetch_info(vid, workdir)
+        track, caption_type = choose_track(info, args.lang)
+        if not track:
+            sys.exit(f"No '{args.lang}' subtitles available for {vid}. Try --lang with another language code.")
+        sub = download_track(vid, track, caption_type, workdir)
         paragraphs = build_paragraphs(parse_vtt(sub), args.chunk)
 
     url = f"https://www.youtube.com/watch?v={vid}"

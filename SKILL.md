@@ -53,7 +53,8 @@ Quote the URL: `?` and `&` are special characters in zsh/bash. The script prints
 
 - `yt-dlp: command not found`: ask to install it (`brew install yt-dlp`).
 - No subtitles: say so and skip the video. Don't guess the content from the title.
-- HTTP 429 or a sign-in prompt: retry once with `--cookies-from-browser chrome` added to the yt-dlp call in the script's `download()`, and tell the user.
+- HTTP 429 on subtitles: the script downloads one track only (manual, then `en-orig`, then `en`), because a machine-translated `en` track is what YouTube rate-limits. That happens when YouTube mislabels the video's language. If it still fails, check `yt-dlp --list-subs "<url>"` to see which tracks exist before assuming you're blocked.
+- HTTP 429 elsewhere, or a sign-in prompt: retry once with `--cookies-from-browser chrome` added to the script's `yt_dlp()` helper, and tell the user.
 - Captions mishear names, even manual ones ("Xavier" for Xebia, "cloud code" for Claude Code, "semantic grep" for Semgrep). Check proper nouns against the title and description, and correct the ones you're sure of in what you write. Leave the saved transcript as fetched, because it's the raw record.
 
 ### 3. Read the whole transcript and distill
