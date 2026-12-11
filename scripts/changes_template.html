@@ -115,7 +115,7 @@ const slide = (id, label, html, cls = "") => slides.push({ id, label, html, cls 
 // 1. Title
 const stats = [
   [D.videos.length, "videos added"], [D.added.length, "new entries"], [D.merged.length, "entries updated"],
-  [D.contests.length, "new disagreements"], [D.moved.length + D.removed.length, "moved or removed"],
+  [D.contests.length, "new disagreements"], [D.moved.length + D.absorbed.length + D.removed.length, "moved, merged away or removed"],
 ];
 slide("title", "Overview", `
   <p class="eyebrow">YT dev insights · memory update</p>
@@ -153,7 +153,7 @@ if (D.added.length) {
   slide("new", "New entries", `
     <p class="eyebrow">New knowledge</p><h2>${plural(D.added.length, "new entry", "new entries")}</h2>
     <p class="lede">Ideas memory didn't hold before, filed by area.</p>
-    ${byArea(D.added, (e) => entryCard(e))}`);
+    ${byArea(D.added, (e) => entryCard(e, { extra: e.absorbed.map((a) => "absorbed #" + a) }))}`);
 }
 
 // 5. Merged / updated
@@ -179,15 +179,17 @@ if (D.contests.length) {
 }
 
 // 7. Reorganization
-if (D.moved.length || D.removed.length || D.topics.some((t) => t.created)) {
+if (D.moved.length || D.absorbed.length || D.removed.length || D.topics.some((t) => t.created)) {
   const created = D.topics.filter((t) => t.created);
   slide("reorg", "Reorganization", `
     <p class="eyebrow">Structure</p><h2>Reorganization</h2>
-    <p class="lede">New topic files, entries that moved, and entries merged away.</p>
+    <p class="lede">New topic files, entries that moved, duplicates merged away, and entries removed.</p>
     ${created.length ? `<h3>New topic files</h3><ul class="plain">${created.map((t) => `<li><code>topics/${esc(t.topic)}.md</code></li>`).join("")}</ul>` : ""}
     ${D.moved.length ? `<h3>Moved</h3><ul class="plain">${D.moved.map((m) => `<li><a href="${graphLink(m.id)}"><code>#${esc(m.id)}</code></a> ${esc(m.statement)}<br>
       <span class="meta">${esc(m.from)} → ${esc(m.to)}</span></li>`).join("")}</ul>` : ""}
-    ${D.removed.length ? `<h3>Removed or merged away</h3><ul class="plain">${D.removed.map((e) => `<li><del><code>#${esc(e.id)}</code> ${esc(e.statement)}</del>
+    ${D.absorbed.length ? `<h3>Merged away</h3><ul class="plain">${D.absorbed.map((e) => `<li><del><code>#${esc(e.id)}</code> ${esc(e.statement)}</del>
+      → <a href="${graphLink(e.into)}"><code>#${esc(e.into)}</code></a></li>`).join("")}</ul>` : ""}
+    ${D.removed.length ? `<h3>Removed</h3><ul class="plain">${D.removed.map((e) => `<li><del><code>#${esc(e.id)}</code> ${esc(e.statement)}</del>
       <span class="meta">(was in ${esc(e.topic)})</span></li>`).join("")}</ul>` : ""}`);
 }
 
@@ -196,7 +198,7 @@ if (D.topics.length) {
   slide("files", "Files", `
     <p class="eyebrow">Where it landed</p><h2>Topic files changed</h2>
     <p class="lede">Open <a href="graph.html">graph.html</a> to explore the whole knowledge base.</p>
-    <table><tr><th>Topic file</th><th>New</th><th>Updated</th><th>Moved in</th><th>Moved out</th><th>Removed</th></tr>
+    <table><tr><th>Topic file</th><th>New</th><th>Updated</th><th>Moved in</th><th>Moved out</th><th>Merged away or removed</th></tr>
     ${D.topics.map((t) => `<tr><td><code>topics/${esc(t.topic)}.md</code>${t.created ? ' <span class="pill tag">created</span>' : ""}</td>
       ${["new", "merged", "moved_in", "moved_out", "removed"].map((k) => `<td class="num">${t[k] || ""}</td>`).join("")}</tr>`).join("")}
     </table>`);
